@@ -1043,6 +1043,12 @@ class ApplicationInstaller(multi.Thread):
                 finalURL,
             )
 
+            try:
+                from universalAddons.notify import sitehooks
+                sitehooks.wordpress_installed(domainName, finalURL)
+            except BaseException:
+                pass
+
             statusFile = open(tempStatusPath, 'w')
             statusFile.writelines("Successfully Installed. [200]")
             statusFile.close()

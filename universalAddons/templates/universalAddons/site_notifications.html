@@ -1,0 +1,61 @@
+{% extends "universalAddons/base.html" %}
+{% load i18n static %}
+{% block title %}{% trans "Website update e-mails" %} - IndiansCloud{% endblock %}
+{% block addon_scripts %}<script src="{% static 'universalAddons/site-notifications.js' %}?v={{ CP_VERSION }}-20261214"></script>{% endblock %}
+{% block content %}
+<div class="ua-wrap" id="ua-site-notify" data-base="{% url 'ua-site-notify' %}" data-site="{{ site }}">
+  <div class="ua-header">
+    <h1><i class="fas fa-envelope-open-text"></i> {% trans "Website update e-mails" %}{% if site %}: {{ site }}{% endif %}</h1>
+    <p>{% trans "Send updates about one website to an e-mail address: the creation report, a monthly uptime summary, high resource use, possible attacks, website changes, malware found and downtime. They go in addition to your own notification channels. Every e-mail has an unsubscribe link." %}</p>
+  </div>
+
+  {% if not site %}
+  <div class="ua-card"><p class="ua-muted">{% trans "Open this page from a website's page (Notifications card), or add ?site=example.com to the address." %}</p></div>
+  {% else %}
+  <div class="ua-card">
+    <h2>{% trans "Recipient" %}</h2>
+    <div id="sn-status"><p class="ua-muted">{% trans "Loading…" %}</p></div>
+    <div class="ua-row">
+      <label>{% trans "E-mail address" %} <input type="email" id="sn-email" maxlength="254" size="40" placeholder="admin@example.com"></label>
+      <button class="ua-btn" id="sn-on">{% trans "Turn on" %}</button>
+      <button class="ua-btn ua-btn-secondary" id="sn-test">{% trans "Send a test e-mail" %}</button>
+      <button class="ua-btn ua-btn-secondary" id="sn-off">{% trans "Unsubscribe" %}</button>
+      <span class="ua-muted" id="sn-note"></span>
+    </div>
+  </div>
+
+  <div class="ua-card" id="sn-settings">
+    <h2>{% trans "What to send" %}</h2>
+    <div id="sn-events"></div>
+    <h3>{% trans "Down alert" %}</h3>
+    <div class="ua-row">
+      <label>{% trans "Alert when the home page fails (error, timeout or 404) for" %} <input type="number" id="sn-down" min="1" max="1440" style="width:90px"> {% trans "minutes" %}</label>
+    </div>
+    <p class="ua-muted" id="sn-monitor"></p>
+    <h3>{% trans "Attack thresholds" %}</h3>
+    <div class="ua-row">
+      <label>{% trans "Requests in one minute above" %} <input type="number" id="sn-at-rpm" min="30" max="100000" style="width:100px"></label>
+      <label>{% trans "or this many times the normal rate" %} <input type="number" id="sn-at-factor" min="2" max="100" style="width:80px"></label>
+    </div>
+    <div class="ua-row">
+      <label>{% trans "Login page requests in 5 minutes above" %} <input type="number" id="sn-at-login" min="10" max="100000" style="width:100px"></label>
+      <label>{% trans "ModSecurity blocks in 5 minutes above" %} <input type="number" id="sn-at-modsec" min="5" max="100000" style="width:100px"></label>
+      <label>{% trans "fail2ban bans of its visitors above" %} <input type="number" id="sn-at-bans" min="1" max="10000" style="width:90px"></label>
+    </div>
+    <h3>{% trans "Resource thresholds (percent of the package limit)" %}</h3>
+    <div class="ua-row">
+      <label>CPU <input type="number" id="sn-rs-cpu" min="50" max="100" style="width:80px"> %</label>
+      <label>{% trans "Memory" %} <input type="number" id="sn-rs-memory" min="50" max="100" style="width:80px"> %</label>
+      <label>{% trans "Processes" %} <input type="number" id="sn-rs-processes" min="50" max="100" style="width:80px"> %</label>
+      <label>{% trans "Disk quota" %} <input type="number" id="sn-rs-disk" min="50" max="100" style="width:80px"> %</label>
+    </div>
+    <div class="ua-row"><button class="ua-btn" id="sn-save">{% trans "Save" %}</button><span class="ua-muted" id="sn-save-note"></span></div>
+  </div>
+
+  <div class="ua-card">
+    <h2>{% trans "Recent e-mails" %}</h2>
+    <div id="sn-log"></div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

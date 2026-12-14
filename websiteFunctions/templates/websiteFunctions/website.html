@@ -2536,6 +2536,19 @@
                     <div class="install-btn"><i class="fas fa-heart-pulse"></i> {% trans "Monitor this site" %}</div>
                 </a>
 
+                <!-- Website update e-mails (IndiansCloud) -->
+                <a href="/addons/site-notifications/?site={{ domain|urlencode }}" class="app-card uptime">
+                    <div class="app-icon-wrapper"><i class="fas fa-envelope-open-text app-icon" style="font-size:40px;line-height:64px;"></i></div>
+                    <h3 class="app-name">{% trans "Notifications" %}</h3>
+                    <p class="app-description">{% trans "E-mail updates about this site: creation report, monthly uptime, downtime, attacks, resource alerts, changes and malware" %}</p>
+                    <div class="app-features">
+                        <span class="feature-tag">{% trans "E-mail" %}</span>
+                        <span class="feature-tag">{% trans "Alerts" %}</span>
+                        <span class="feature-tag">{% trans "Monthly" %}</span>
+                    </div>
+                    <div class="install-btn"><i class="fas fa-envelope"></i> {% trans "Update e-mails" %}</div>
+                </a>
+
                 <!-- Visitor Statistics add-on card (IndiansCloud) -->
                 <a href="/addons/visitor-stats/?site={{ domain|urlencode }}" class="app-card visitstats">
                     <div class="app-icon-wrapper"><i class="fas fa-chart-line app-icon" style="font-size:40px;line-height:64px;"></i></div>

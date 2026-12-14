@@ -66,7 +66,22 @@ def run(argv):
     actions = importlib.import_module(MODULES[module]).ACTIONS
     if action not in actions:
         raise ValueError('Unknown action.')
-    return actions[action](**args)
+    try:
+        result = actions[action](**args)
+    except Exception as exc:
+        _after(module, action, args, None, exc)
+        raise
+    _after(module, action, args, result, None)
+    return result
+
+
+def _after(module, action, args, result, error):
+    """Website update e-mails for actions that change a site (queued; never affects the action)."""
+    try:
+        from universalAddons.notify import sitehooks
+        sitehooks.after_action(module, action, args, result, error)
+    except Exception:
+        pass
 
 
 def main(argv=None):

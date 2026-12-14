@@ -39,6 +39,8 @@ EVENTS = (
     ('ssl_expiry', 'SSL certificates that expire soon'),
     ('disk_quota', 'Websites near their disk quota'),
     ('login_new_ip', 'A sign-in to your account from a new IP address'),
+    ('site_updates', 'Websites with update e-mails on: creation reports, changes and monthly uptime summaries'),
+    ('site_alerts', 'Websites with update e-mails on: high resource use, possible attacks and malware found'),
 )
 ADMIN_EVENTS = (
     ('server_disk', 'Server: a disk is over the usage threshold'),
@@ -421,7 +423,39 @@ def _message(event, title, body, severity, state=None, account_id=None):
 
 
 def send(account_id, event, title, body, severity='warning', key=None, state=None, recovery=False,
-         now=None, deliverer=deliver, email_lookup=account_email, window=DEDUP_SECONDS):
+         now=None, deliverer=deliver, email_lookup=account_email, window=DEDUP_SECONDS, site=None,
+         site_event=None, site_title=None, site_html=None):
+    """Notify one account about an event; with `site`, also e-mail that website's own recipient.
+
+    site: a domain with update e-mails on (notify.sites). Its recipient gets `site_event` (default:
+    `event`) under its own toggles, de-duplication and rate limit, titled `site_title`. The account's
+    channels then get the event only when the account saved notification settings (otherwise the site
+    recipient is the only recipient), and never twice to the site's own address.
+    """
+    if not site:
+        return _send_account(account_id, event, title, body, severity, key, state, recovery, now, deliverer,
+                             email_lookup, window)
+    from universalAddons.notify import sites
+    try:
+        site_result = sites.deliver(site, site_event or event, site_title or title, body, severity, key=key,
+                                    state=state, recovery=recovery, window=window, now=now, html_body=site_html)
+    except Exception as exc:
+        site_result = {'sent': 0, 'skipped': '', 'errors': ['site e-mail: %s' % str(exc)[:200]]}
+    account_result = {'sent': 0, 'skipped': 'no account settings', 'errors': []}
+    try:
+        if isinstance(account_id, int) and has_settings(account_id):
+            account_result = _send_account(account_id, event, title, body, severity, key, state, recovery, now,
+                                           deliverer, email_lookup, window, exclude=(sites.recipient(site),))
+    except Exception as exc:
+        account_result = {'sent': 0, 'skipped': '', 'errors': ['account: %s' % str(exc)[:200]]}
+    return {'sent': site_result.get('sent', 0) + account_result.get('sent', 0),
+            'skipped': site_result.get('skipped') if not site_result.get('sent') else '',
+            'errors': site_result.get('errors', []) + account_result.get('errors', []),
+            'site': site_result, 'account': account_result}
+
+
+def _send_account(account_id, event, title, body, severity='warning', key=None, state=None, recovery=False,
+                  now=None, deliverer=deliver, email_lookup=account_email, window=DEDUP_SECONDS, exclude=()):
     """Notify one account about an event.
 
     key: what counts as "the same event" (default: event and title). state: the condition being
@@ -464,6 +498,9 @@ def send(account_id, event, title, body, severity='warning', key=None, state=Non
     sent, errors = 0, []
     try:
         channels = channels_for(account_id, account, email_lookup)
+        skip = {str(a).lower() for a in exclude if a}
+        channels = [c for c in channels if not (c.get('type') == 'email' and
+                                                str((c.get('public') or {}).get('address', '')).lower() in skip)]
     except Exception as exc:
         channels, errors = [], ['account e-mail lookup: %s' % str(exc)[:200]]
     for channel in channels:

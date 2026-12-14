@@ -643,6 +643,15 @@ class virtualHostUtilities:
             ProcessUtilities.executioner(command)
 
     @staticmethod
+    def notifyCreationFinished(domain):
+        """Website update e-mails: the creation report goes out from the minute cron. Never raises."""
+        try:
+            from universalAddons.notify import sitehooks
+            sitehooks.creation_finished(domain)
+        except BaseException:
+            pass
+
+    @staticmethod
     def createVirtualHost(virtualHostName, administratorEmail, phpVersion, virtualHostUser, ssl,
                           dkimCheck, openBasedir, websiteOwner, packageName, apache,
                           tempStatusPath='/home/cyberpanel/fakePath', mailDomain=None, LimitsCheck=1,
@@ -884,6 +893,7 @@ class virtualHostUtilities:
                     return 0, message
 
             logging.CyberCPLogFileWriter.statusWriter(tempStatusPath, 'Website successfully created. [200]')
+            virtualHostUtilities.notifyCreationFinished(virtualHostName)
 
             return 1, 'None'
 
@@ -1747,6 +1757,7 @@ class virtualHostUtilities:
                     DNS.createDKIMRecords(virtualHostName)
 
             logging.CyberCPLogFileWriter.statusWriter(tempStatusPath, 'Domain successfully created. [200]')
+            virtualHostUtilities.notifyCreationFinished(virtualHostName)
             return 1, "None"
 
         except BaseException as msg:

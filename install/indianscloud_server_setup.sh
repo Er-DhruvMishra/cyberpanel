@@ -382,6 +382,10 @@ step_cron() {
     write_cron uptime "* * * * * cyberpanel $PY $CP/universalAddons/uptime/cron.py >/dev/null 2>&1"
   [ -d "$CP/universalAddons/notify" ] && \
     write_cron notify "*/5 * * * * root $PY $CP/universalAddons/runner.py notify server_check e30= >/dev/null 2>&1"
+  # Website update e-mails: resources, attacks and malware of subscribed sites (root: logs, /proc).
+  # Creation reports, queued changes and the monthly summary run from the uptime minute cron above.
+  [ -f "$CP/universalAddons/notify/sitecheck.py" ] && \
+    write_cron site-notify "2-59/5 * * * * root $PY $CP/universalAddons/runner.py notify site_check e30= >/dev/null 2>&1"
   rpm -q cockpit-ws >/dev/null 2>&1 && \
     write_cron cockpit-cert "17 4 * * * root /bin/bash $CP/install/indianscloud_server_setup.sh cockpit >/dev/null 2>&1"
   [ -d "$CP/universalAddons/visitstats" ] && \

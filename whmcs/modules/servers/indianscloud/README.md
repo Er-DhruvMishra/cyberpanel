@@ -111,7 +111,7 @@ Errors come back as WHMCS expects: `success`, or the panel's message, such as
 | Function | Panel endpoint | Notes |
 | --- | --- | --- |
 | TestConnection | `verify` | checks the token owner and scope |
-| CreateAccount | `accounts/create` | creates the account and its first website. If the website cannot be started, the account is removed again |
+| CreateAccount | `accounts/create` | creates the account and its first website. If the website cannot be started, the account is removed again. An optional `notifyEmail` field turns on the website's update e-mails (creation report, alerts, monthly uptime summary) to that address |
 | SuspendAccount | `accounts/suspend` | suspends every website of the account and blocks panel login (it also logs the account out). Suspending a reseller also suspends its accounts |
 | UnsuspendAccount | `accounts/unsuspend` | restores only the websites the suspension took down. A site suspended on its own stays suspended |
 | TerminateAccount | `accounts/terminate` | deletes the websites, then the account. It refuses a reseller that still owns accounts. An account that is already gone counts as success, so retries are safe |

@@ -5964,7 +5964,8 @@ app.controller('createWebsite', function ($scope, $http, $timeout, $window) {
             openBasedir: openBasedir,
             mailDomain: mailDomain,
             apacheBackend: apacheBackend,
-            freeSubdomain: freeSubdomain
+            freeSubdomain: freeSubdomain,
+            notifyUpdates: $scope.notifyUpdates === false ? 0 : 1
         };
 
 
@@ -12242,7 +12243,8 @@ app.controller('websitePages', function ($scope, $http, $timeout, $window) {
             dkimCheck: dkimCheck,
             openBasedir: openBasedir,
             apacheBackend: apacheBackend,
-            freeSubdomain: freeSubdomain
+            freeSubdomain: freeSubdomain,
+            notifyUpdates: $scope.notifyUpdates === false ? 0 : 1
         };
 
         var config = {

@@ -69,9 +69,34 @@ CREATE TABLE IF NOT EXISTS incidents (
 );
 CREATE INDEX IF NOT EXISTS incidents_monitor ON incidents (monitor_id, started);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS monthly (
+    monitor_id INTEGER NOT NULL,
+    month TEXT NOT NULL,
+    checks INTEGER NOT NULL DEFAULT 0,
+    ok INTEGER NOT NULL DEFAULT 0,
+    ms_sum INTEGER NOT NULL DEFAULT 0,
+    ms_count INTEGER NOT NULL DEFAULT 0,
+    incidents INTEGER NOT NULL DEFAULT 0,
+    down_seconds INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (monitor_id, month)
+) WITHOUT ROWID;
 """
+# Columns added after the first release (ALTER TABLE on existing databases). Site monitors are the
+# ones created for a website with update e-mails on: `site` is its domain, `down_minutes` the time a
+# failure must last before the site counts as down (instead of FAILS_FOR_DOWN checks), `fail_since`
+# when the current run of failures began, and `wait_ready` keeps the monitor quiet until the domain
+# resolves to this server or its certificate is valid (no alerts during DNS propagation).
+EXTRA_COLUMNS = (
+    ('site', "TEXT NOT NULL DEFAULT ''"),
+    ('down_minutes', 'INTEGER NOT NULL DEFAULT 0'),
+    ('fail_since', 'INTEGER'),
+    ('wait_ready', 'INTEGER NOT NULL DEFAULT 0'),
+    ('wait_until', 'INTEGER NOT NULL DEFAULT 0'),
+)
+READY_RECHECK = 300
 FIELDS = ('id', 'owner_id', 'name', 'kind', 'target', 'port', 'keyword', 'keyword_mode', 'interval', 'allow_local',
-          'enabled', 'state', 'fails', 'last_check', 'last_ms', 'last_error', 'cert_expires', 'created')
+          'enabled', 'state', 'fails', 'last_check', 'last_ms', 'last_error', 'cert_expires', 'created') + \
+    tuple(name for name, _ in EXTRA_COLUMNS)
 
 
 class UptimeError(ValueError):
@@ -93,6 +118,11 @@ def connect(path=None):
     if path != ':memory:':
         db.execute('PRAGMA journal_mode = WAL')
     db.executescript(SCHEMA)
+    present = {row[1] for row in db.execute('PRAGMA table_info(monitors)')}
+    for name, spec in EXTRA_COLUMNS:
+        if name not in present:
+            db.execute('ALTER TABLE monitors ADD COLUMN %s %s' % (name, spec))
+    db.commit()
     return db
 
 
@@ -249,7 +279,8 @@ def save(db, owner_id, spec, is_admin=False, limit=DEFAULT_LIMIT, monitor_id=Non
 
 
 def delete(db, monitor_id):
-    for table, column in (('results', 'monitor_id'), ('incidents', 'monitor_id'), ('monitors', 'id')):
+    for table, column in (('results', 'monitor_id'), ('incidents', 'monitor_id'), ('monthly', 'monitor_id'),
+                          ('monitors', 'id')):
         db.execute('DELETE FROM %s WHERE %s = ?' % (table, column), (monitor_id,))
     db.commit()
 
@@ -294,6 +325,48 @@ def transition(state, fails, ok, needed=FAILS_FOR_DOWN):
     return state, fails, None
 
 
+def transition_timed(state, fail_since, ok, now, minutes):
+    """The site monitors' state machine: down once failures have lasted `minutes` (not a count).
+    Returns (new state, failure start or None, 'down'/'up'/None). One success makes it up again."""
+    if ok:
+        return 'up', None, ('up' if state == 'down' else None)
+    fail_since = fail_since or int(now)
+    if state != 'down' and now - fail_since >= minutes * 60:
+        return 'down', fail_since, 'down'
+    return state, fail_since, None
+
+
+def month_of(ts):
+    return time.strftime('%Y-%m', time.localtime(ts))
+
+
+def _rollup(db, monitor_id, ts, ok, ms, incidents=0, down_seconds=0):
+    """Per-month totals, kept beyond the 30 days of raw results for the monthly summary."""
+    month = month_of(ts)
+    db.execute('INSERT OR IGNORE INTO monthly (monitor_id, month) VALUES (?, ?)', (monitor_id, month))
+    db.execute('UPDATE monthly SET checks = checks + ?, ok = ok + ?, ms_sum = ms_sum + ?, ms_count = ms_count + ?, '
+               'incidents = incidents + ?, down_seconds = down_seconds + ? WHERE monitor_id = ? AND month = ?',
+               (1 if ok is not None else 0, 1 if ok else 0, ms if ok and ms is not None else 0,
+                1 if ok and ms is not None else 0, incidents, down_seconds, monitor_id, month))
+
+
+def month_stats(db, monitor_id, month, start=None, end=None):
+    """{checks, uptime, incidents, down_minutes, avg_ms, incident_list} of one monitor in month 'YYYY-MM'."""
+    row = db.execute('SELECT checks, ok, ms_sum, ms_count, incidents, down_seconds FROM monthly '
+                     'WHERE monitor_id = ? AND month = ?', (monitor_id, month)).fetchone()
+    if not row or not row[0]:
+        return {'checks': 0}
+    stats = {'checks': row[0], 'uptime': round(100.0 * row[1] / row[0], 2), 'incidents': row[4],
+             'down_minutes': row[5] // 60, 'avg_ms': (row[2] // row[3]) if row[3] else None, 'incident_list': []}
+    if start is not None and end is not None:
+        for started, ended, reason in db.execute(
+                'SELECT started, ended, reason FROM incidents WHERE monitor_id = ? AND started >= ? AND started < ? '
+                'ORDER BY started', (monitor_id, int(start), int(end))):
+            stats['incident_list'].append({'started': started, 'minutes': ((ended or int(end)) - started) // 60,
+                                           'reason': reason})
+    return stats
+
+
 def _notify(*args, **kwargs):
     from universalAddons import notify
     return notify.send(*args, **kwargs)
@@ -302,28 +375,53 @@ def _notify(*args, **kwargs):
 def apply_result(db, monitor, result, now, notifier=_notify):
     """Store a check result, move the state machine, open/close incidents and send alerts."""
     now = int(now)
-    state, fails, change = transition(monitor['state'], monitor['fails'], result['ok'])
+    timed = bool(monitor.get('down_minutes'))
+    fail_since = monitor.get('fail_since')
+    if timed:
+        state, fail_since, change = transition_timed(monitor['state'], fail_since, result['ok'], now,
+                                                     monitor['down_minutes'])
+        fails = 0 if result['ok'] else monitor['fails'] + 1
+    else:
+        state, fails, change = transition(monitor['state'], monitor['fails'], result['ok'])
     db.execute('INSERT OR REPLACE INTO results (monitor_id, ts, ok, ms) VALUES (?, ?, ?, ?)',
                (monitor['id'], now, int(result['ok']), result['ms']))
     db.execute('UPDATE monitors SET state = ?, fails = ?, last_check = ?, last_ms = ?, last_error = ?, '
-               'cert_expires = COALESCE(?, cert_expires) WHERE id = ?',
-               (state, fails, now, result['ms'], result['error'], result.get('cert_expires'), monitor['id']))
+               'cert_expires = COALESCE(?, cert_expires), fail_since = ? WHERE id = ?',
+               (state, fails, now, result['ms'], result['error'], result.get('cert_expires'),
+                fail_since if timed else None, monitor['id']))
+    _rollup(db, monitor['id'], now, bool(result['ok']), result['ms'])
     label = monitor['name']
+    started = (fail_since or now) if timed else now
+    down_for = 0
     if change == 'down':
         db.execute('INSERT INTO incidents (monitor_id, started, reason) VALUES (?, ?, ?)',
-                   (monitor['id'], now, result['error'][:300]))
+                   (monitor['id'], started, result['error'][:300]))
+        _rollup(db, monitor['id'], started, None, None, incidents=1)
     elif change == 'up':
+        row = db.execute('SELECT started FROM incidents WHERE monitor_id = ? AND ended IS NULL ORDER BY started '
+                         'LIMIT 1', (monitor['id'],)).fetchone()
+        if row:
+            down_for = max(0, now - row[0])
+            _rollup(db, monitor['id'], row[0], None, None, down_seconds=down_for)
         db.execute('UPDATE incidents SET ended = ? WHERE monitor_id = ? AND ended IS NULL', (now, monitor['id']))
     db.commit()
+    site = monitor.get('site') or ''
+    extra = {'site': site, 'site_event': 'down'} if site else {}
     try:
         if change == 'down':
+            how_long = ('for %d minutes' % ((now - started) // 60)) if timed else ('%d checks in a row' % fails)
+            if site:
+                extra['site_title'] = 'The website is DOWN'
             notifier(monitor['owner_id'], 'uptime', '%s is DOWN' % label,
-                     '%s (%s) failed %d checks in a row: %s' % (label, describe(monitor), fails, result['error']),
-                     'error', key='uptime:%d' % monitor['id'], state='down')
+                     '%s (%s) failed %s: %s' % (label, describe(monitor), how_long, result['error']),
+                     'error', key='uptime:%d' % monitor['id'], state='down', **extra)
         elif change == 'up':
+            if site:
+                extra['site_title'] = 'The website is back UP'
             notifier(monitor['owner_id'], 'uptime', '%s is back UP' % label,
-                     '%s (%s) answers again (%s ms).' % (label, describe(monitor), result['ms']),
-                     'info', key='uptime:%d' % monitor['id'], state='up', recovery=True)
+                     '%s (%s) answers again (%s ms)%s.' % (label, describe(monitor), result['ms'],
+                                                          ', after %d minutes down' % (down_for // 60) if down_for else ''),
+                     'info', key='uptime:%d' % monitor['id'], state='up', recovery=True, **extra)
         expires = result.get('cert_expires')
         if expires:
             days = int((expires - now) // 86400)
@@ -343,16 +441,61 @@ def describe(monitor):
 
 def due(db, now):
     rows = db.execute('SELECT * FROM monitors WHERE enabled = 1 AND last_check + interval * 60 - 10 <= ? '
-                      'ORDER BY last_check LIMIT 500', (int(now),))
+                      'AND wait_until <= ? ORDER BY last_check LIMIT 500', (int(now), int(now)))
     return [_row(r) for r in rows]
 
 
-def run_due(db, now=None, checker=run_check, notifier=_notify, concurrency=CONCURRENCY, local=None):
+def site_ready(monitor, local, resolver=None, http=None):
+    """Is a waiting site monitor's domain live: does it resolve to this server, or does it answer
+    over HTTPS with a valid certificate (a proxy such as Cloudflare in front)?"""
+    host, port = target_host_port(monitor)
+    try:
+        answers = (resolver or netguard.socket.getaddrinfo)(host, port, 0, netguard.socket.SOCK_STREAM)
+        own = {str(netguard._plain(a)) for a in local}
+        if any(str(netguard._plain(answer[4][0].split('%')[0])) in own for answer in answers):
+            return True
+    except (OSError, ValueError):
+        return False
+    try:
+        (http or netguard.request)('https://%s/' % host, timeout=TIMEOUT, allow_local=True, max_redirects=0,
+                                   local=local)
+        return True
+    except netguard.GuardError:
+        return False
+
+
+def _hold_waiting(db, monitors, now, local, ready=site_ready):
+    """Release the waiting site monitors that are ready; postpone the others by READY_RECHECK."""
+    runnable = []
+    for monitor in monitors:
+        if not monitor.get('wait_ready'):
+            runnable.append(monitor)
+            continue
+        try:
+            is_ready = ready(monitor, local)
+        except Exception:
+            is_ready = False
+        if is_ready:
+            db.execute('UPDATE monitors SET wait_ready = 0, wait_until = 0, last_error = ? WHERE id = ?',
+                       ('', monitor['id']))
+            runnable.append(dict(monitor, wait_ready=0))
+        else:
+            db.execute('UPDATE monitors SET wait_until = ?, last_error = ? WHERE id = ?',
+                       (int(now) + READY_RECHECK, 'Waiting until the domain points to this server or its SSL '
+                        'certificate is issued', monitor['id']))
+    db.commit()
+    return runnable
+
+
+def run_due(db, now=None, checker=run_check, notifier=_notify, concurrency=CONCURRENCY, local=None, ready=site_ready):
     now = time.time() if now is None else now
     monitors = due(db, now)
     if not monitors:
         return 0
     local = netguard.server_addresses() if local is None else local
+    monitors = _hold_waiting(db, monitors, now, local, ready)
+    if not monitors:
+        return 0
     with ThreadPoolExecutor(max_workers=max(1, min(concurrency, len(monitors)))) as pool:
         results = list(pool.map(lambda m: checker(m, local=local), monitors))
     for monitor, result in zip(monitors, results):
@@ -360,7 +503,55 @@ def run_due(db, now=None, checker=run_check, notifier=_notify, concurrency=CONCU
     return len(monitors)
 
 
+def save_site_monitor(db, owner_id, domain, https=True, down_minutes=5, now=None, monitor_id=None):
+    """The uptime monitor of a website with update e-mails on: its home page every minute, down after
+    `down_minutes` of failures, quiet until the domain is live (wait_ready). Returns the monitor id."""
+    url = '%s://%s/' % ('https' if https else 'http', domain)
+    clean = validate({'url': url, 'interval': 1, 'name': domain[:60]})
+    now = int(time.time() if now is None else now)
+    current = get(db, monitor_id) if monitor_id else None
+    if current and current.get('site') == domain:
+        db.execute('UPDATE monitors SET down_minutes = ? WHERE id = ?', (int(down_minutes), current['id']))
+        db.commit()
+        return current['id']
+    existing = db.execute("SELECT id FROM monitors WHERE site = ? AND owner_id = ?", (domain, owner_id)).fetchone()
+    if existing:
+        db.execute('UPDATE monitors SET down_minutes = ? WHERE id = ?', (int(down_minutes), existing[0]))
+        db.commit()
+        return existing[0]
+    # allow_local: the site is on this server, so its address may be this server's own.
+    cursor = db.execute(
+        'INSERT INTO monitors (owner_id, name, kind, target, port, keyword, keyword_mode, interval, allow_local, '
+        'enabled, created, site, down_minutes, wait_ready) VALUES (?, ?, ?, ?, NULL, \'\', \'\', 1, 1, 1, ?, ?, ?, 1)',
+        (owner_id, clean['name'], 'http', clean['target'], now, domain, int(down_minutes)))
+    db.commit()
+    return cursor.lastrowid
+
+
+def set_site_threshold(db, monitor_id, domain, down_minutes):
+    db.execute('UPDATE monitors SET down_minutes = ? WHERE id = ? AND site = ?', (int(down_minutes), monitor_id, domain))
+    db.commit()
+
+
+def use_https(db, domain):
+    """The certificate of a site was issued: check its monitor over https:// from now on."""
+    db.execute("UPDATE monitors SET target = ? WHERE site = ? AND target = ?",
+               ('https://%s/' % domain, domain, 'http://%s/' % domain))
+    db.commit()
+
+
+def delete_site_monitor(db, monitor_id, domain):
+    """Remove a site monitor (only one this feature created for that domain)."""
+    if get(db, monitor_id) and get(db, monitor_id).get('site') == domain:
+        delete(db, monitor_id)
+        db.execute('DELETE FROM monthly WHERE monitor_id = ?', (monitor_id,))
+        db.commit()
+        return True
+    return False
+
+
 def prune(db, now=None):
+    db.execute("DELETE FROM monthly WHERE month < ?", (month_of((time.time() if now is None else now) - 400 * 86400),))
     cutoff = int((time.time() if now is None else now) - KEEP_DAYS * 86400)
     db.execute('DELETE FROM results WHERE ts < ?', (cutoff,))
     db.execute('DELETE FROM incidents WHERE ended IS NOT NULL AND ended < ?', (cutoff,))

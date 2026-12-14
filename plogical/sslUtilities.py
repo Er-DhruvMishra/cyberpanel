@@ -1022,6 +1022,18 @@ def removeSSLForDomain(domain, *args, **kwargs):
 
 
 def issueSSLForDomain(domain, adminEmail, sslpath, aliasDomain=None, isHostname=False, forceIssue=False):
+    result = _issueSSLForDomain(domain, adminEmail, sslpath, aliasDomain, isHostname, forceIssue)
+    if not isHostname:
+        # Website update e-mails (SSL issued / renewed / failed); never changes the result.
+        try:
+            from universalAddons.notify import sitehooks
+            sitehooks.ssl_result(domain, result)
+        except BaseException:
+            pass
+    return result
+
+
+def _issueSSLForDomain(domain, adminEmail, sslpath, aliasDomain=None, isHostname=False, forceIssue=False):
     try:
         # Adding an alias changes the certificate names; renewing the parent's
         # existing ACME order cannot add that name.

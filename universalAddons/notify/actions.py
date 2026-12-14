@@ -234,6 +234,13 @@ def quota_check(configured, sender, rows=None):
     return sent
 
 
+def site_check():
+    """Resources, attacks and malware of the websites with update e-mails on (see sitecheck.py)."""
+    from universalAddons.notify import sitecheck
+    return sitecheck.site_check()
+
+
 ACTIONS = {
     'server_check': lambda: server_check(),
+    'site_check': lambda: site_check(),
 }

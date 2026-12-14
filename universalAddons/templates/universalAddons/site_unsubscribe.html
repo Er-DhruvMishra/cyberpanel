@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Unsubscribe - IndiansCloud</title>
+<style>
+body{margin:0;padding:24px 16px;background:#f5f7fb;font-family:Arial,Helvetica,sans-serif;color:#1f2937}
+.box{max-width:520px;margin:40px auto;background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:24px}
+h1{font-size:20px;margin:0 0 12px}.muted{color:#6b7280;font-size:13px}
+button{background:#2563eb;color:#fff;border:0;border-radius:6px;padding:10px 18px;font-size:15px;cursor:pointer}
+.err{color:#b91c1c}
+</style>
+</head>
+<body>
+<div class="box">
+  <div class="muted">IndiansCloud</div>
+  {% if error %}
+    <h1>Unsubscribe</h1>
+    <p class="err">{{ error }}</p>
+  {% elif done %}
+    <h1>You are unsubscribed</h1>
+    <p>Update e-mails about <strong>{{ domain }}</strong> will no longer be sent to this address.</p>
+    <p class="muted">The website owner can turn them on again from the website's page in IndiansCloud.</p>
+  {% else %}
+    <h1>Unsubscribe from {{ domain }}?</h1>
+    <p>Stop the update e-mails about <strong>{{ domain }}</strong> (reports, alerts and monthly summaries).</p>
+    <form method="post" action="">
+      <input type="hidden" name="t" value="{{ token }}">
+      <button type="submit">Unsubscribe</button>
+    </form>
+  {% endif %}
+</div>
+</body>
+</html>

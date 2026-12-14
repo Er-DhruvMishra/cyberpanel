@@ -2322,6 +2322,12 @@ Require valid-user
                 json_data = json.dumps(data_ret)
                 return HttpResponse(json_data)
 
+            # "Send updates about this website to this email" (Create Website checkbox; API notifyEmail).
+            notifyEmail = str(data.get('notifyEmail') or '').strip() or adminEmail
+            if notifyEmail != adminEmail and (not validators.email(notifyEmail) or notifyEmail.find('--') > -1):
+                data_ret = {'status': 0, 'createWebSiteStatus': 0, 'error_message': "Invalid notification email."}
+                return HttpResponse(json.dumps(data_ret))
+
             # Free subdomain (<label>.<base>): checked here, DNS records created just before the worker starts.
             from freeSubdomains import service as free_subdomains
             free_subdomain = free_subdomains.creation_request(data, domain)
@@ -2400,6 +2406,14 @@ Require valid-user
                        + str(dkimFlag) + " --openBasedir " + str(data['openBasedir']) + \
                        ' --websiteOwner ' + shlex.quote(websiteOwner) + ' --package ' + shlex.quote(packageName) + ' --tempStatusPath ' + tempStatusPath + " --apache " + apacheBackend + " --mailDomain %s" % (
                            mailDomain)
+
+            try:
+                from universalAddons.notify import sitehooks
+                if sitehooks.wants_updates(data):
+                    sitehooks.subscribe_new_site(domain, notifyEmail, owner_id=newOwner.pk, created_by=loggedUser.pk,
+                                                 status_path=tempStatusPath, ssl=sslFlag)
+            except Exception:
+                pass  # update e-mails never stop a website creation
 
             ProcessUtilities.popenExecutioner(execPath)
             time.sleep(2)
@@ -2495,6 +2509,17 @@ Require valid-user
                        " --phpVersion " + shlex.quote(phpSelection) + " --ssl " + str(1) + " --dkimCheck " + str(1) \
                        + " --openBasedir " + str(data['openBasedir']) + ' --path ' + shlex.quote(path) + ' --websiteOwner ' \
                        + admin.userName + ' --tempStatusPath ' + tempStatusPath + " --apache " + apacheBackend + f' --aliasDomain {str(alias)}'
+
+            if alias == 0:
+                try:
+                    from universalAddons.notify import sitehooks
+                    if sitehooks.wants_updates(data):
+                        masterSite = Websites.objects.get(domain=masterDomain)
+                        sitehooks.subscribe_new_site(domain, masterSite.adminEmail, owner_id=masterSite.admin_id,
+                                                     created_by=admin.pk, status_path=tempStatusPath,
+                                                     kind='child', master=masterDomain)
+                except Exception:
+                    pass  # update e-mails never stop a domain creation
 
             ProcessUtilities.popenExecutioner(execPath)
             time.sleep(2)
@@ -3425,6 +3450,12 @@ context /cyberpanel_suspension_page.html {
 
             website.save()
 
+            try:
+                from universalAddons.notify import sitehooks
+                sitehooks.status_changed(websiteName, state)
+            except Exception:
+                pass
+
             data_ret = {'websiteStatus': 1, 'error_message': "None"}
             json_data = json.dumps(data_ret)
             return HttpResponse(json_data)
@@ -4326,6 +4357,12 @@ context /cyberpanel_suspension_page.html {
             website = ChildDomains.objects.get(domain=self.domain)
             website.phpSelection = data['phpSelection']
             website.save()
+
+        try:
+            from universalAddons.notify import sitehooks
+            sitehooks.php_changed(self.domain, phpVersion)
+        except Exception:
+            pass
 
         data_ret = {'status': 1, 'changePHP': 1, 'error_message': "None"}
         json_data = json.dumps(data_ret)

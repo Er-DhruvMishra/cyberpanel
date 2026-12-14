@@ -33,6 +33,7 @@ urlpatterns = [
     path('autoresponder/', include('universalAddons.autoresponder.urls')),
     path('app-catalog/', include('universalAddons.appcatalog.urls')),
     path('notifications/', include('universalAddons.notify.urls')),
+    path('site-notifications/', include('universalAddons.notify.siteurls')),
     path('uptime/', include('universalAddons.uptime.urls')),
     path('visitor-stats/', include('universalAddons.visitstats.urls')),
     path('postgresql/', include('universalAddons.pgsql.urls')),

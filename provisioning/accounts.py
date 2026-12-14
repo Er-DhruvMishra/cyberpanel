@@ -352,14 +352,17 @@ def _resolve_acl(actor, acl_name):
     return acl
 
 
-def create_website(actor, owner, domain, package, php, email):
-    """Create a website for ``owner`` through the panel's own creation path."""
+def create_website(actor, owner, domain, package, php, email, notify_email=''):
+    """Create a website for ``owner`` through the panel's own creation path. With ``notify_email``,
+    that address gets the website's update e-mails (creation report, alerts, monthly summary)."""
     from websiteFunctions.website import WebsiteManager
     data = {
         'domainName': domain, 'adminEmail': email, 'phpSelection': php or 'PHP 8.1',
         'package': package.packageName, 'websiteOwner': owner.userName,
         'ssl': 1, 'dkimCheck': 1, 'openBasedir': 1,
     }
+    if notify_email:
+        data.update(notifyUpdates=1, notifyEmail=notify_email)
     result = _json(WebsiteManager().submitWebsiteCreation(actor.pk, data))
     if result.get('createWebSiteStatus') != 1:
         raise AccountError(result.get('error_message') or 'Website creation failed.')
@@ -390,6 +393,14 @@ def create_account(actor, data):
     domain = str(data.get('domain') or '').strip().lower().rstrip('.')
     if domain.startswith('www.'):
         domain = domain[4:]
+    notify_email = str(data.get('notifyEmail') or '').strip()
+    if notify_email:
+        try:
+            validate_email(notify_email)
+        except ValidationError:
+            raise AccountError('Invalid notifyEmail address.')
+        if '--' in notify_email or len(notify_email) > 254:
+            raise AccountError('Invalid notifyEmail address.')
     if not permission(actor, 'createNewUser'):
         raise AccountError('Your account may not create accounts.', 403)
     if domain and not permission(actor, 'createWebsite'):
@@ -425,7 +436,7 @@ def create_account(actor, data):
     result = {'username': username, 'acl': acl.name, 'website': None}
     if domain:
         try:
-            created = create_website(actor, account, domain, package, data.get('php'), email)
+            created = create_website(actor, account, domain, package, data.get('php'), email, notify_email)
         except Exception as error:
             account.delete()
             message = error.message if isinstance(error, AccountError) else 'Website creation failed.'

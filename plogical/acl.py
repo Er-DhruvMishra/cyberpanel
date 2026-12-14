@@ -1182,7 +1182,13 @@ class ACLManager:
             else:
                 command = f"sed -i 's#DocumentRoot\s\s*[^[:space:]]*#DocumentRoot {NewDocRoot}#g' " + vhostConf
                 ProcessUtilities.executioner(command, 'root', True)
-                
+
+            try:
+                from universalAddons.notify import sitehooks
+                sitehooks.docroot_changed(domainName, NewDocRoot)
+            except BaseException:
+                pass
+
         except:
             pass
 
