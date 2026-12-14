@@ -447,17 +447,26 @@ def build_message(record, title, body, severity='info', body_html=None, now=None
     text = '%s\n\n%s\n\n--\nIndiansCloud on %s. You receive this because update e-mails are on for %s.\n' \
            'Change what you receive: %s\nUnsubscribe: %s\n' % (title, body.strip(), host, domain, manage, unsubscribe)
     colour = SEVERITY_COLOUR.get(severity, '#2563eb')
+    logo = _email_logo()
+    logo_cid = make_msgid(domain=host)[1:-1] if logo else ''
+    if logo:
+        header = ('<div style="padding-bottom:12px;margin-bottom:4px;border-bottom:1px solid #e5e7eb">'
+                  '<img src="cid:%s" alt="IndiansCloud" width="200" height="45" style="display:block;border:0;'
+                  'width:200px;height:auto"><div style="font-size:12px;color:#6b7280;margin-top:6px">%s</div></div>'
+                  % (html.escape(logo_cid, quote=True), html.escape(domain)))
+    else:
+        header = '<div style="font-size:12px;color:#6b7280">IndiansCloud &middot; %s</div>' % html.escape(domain)
     page = (
         '<!doctype html><html><body style="margin:0;padding:16px;background:#f5f7fb;font-family:Arial,Helvetica,'
         'sans-serif;color:#1f2937;font-size:14px;line-height:1.5">'
         '<div style="max-width:640px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:8px;'
         'padding:20px">'
-        '<div style="font-size:12px;color:#6b7280">IndiansCloud &middot; %s</div>'
+        '%s'
         '<h2 style="font-size:18px;margin:8px 0 16px;border-left:4px solid %s;padding-left:10px">%s</h2>%s'
         '<hr style="border:0;border-top:1px solid #e5e7eb;margin:20px 0 12px">'
         '<div style="font-size:12px;color:#6b7280">IndiansCloud on %s. You receive this because update e-mails are '
         'on for %s. <a href="%s">Change what you receive</a> &middot; <a href="%s">Unsubscribe</a></div>'
-        '</div></body></html>') % (html.escape(domain), colour, html.escape(str(title)),
+        '</div></body></html>') % (header, colour, html.escape(str(title)),
                                    redact(body_html) if body_html else _paragraphs_html(body),
                                    html.escape(host), html.escape(domain), html.escape(manage, quote=True),
                                    html.escape(unsubscribe, quote=True))
@@ -472,7 +481,24 @@ def build_message(record, title, body, severity='info', body_html=None, now=None
     mail['Auto-Submitted'] = 'auto-generated'
     mail.set_content(text)
     mail.add_alternative(page, subtype='html')
+    if logo:
+        # Inline (cid:) so it shows without loading remote images; Gmail and Outlook do not show SVG.
+        mail.get_payload()[1].add_related(logo, 'image', 'png', cid='<%s>' % logo_cid,
+                                          filename='indianscloud-logo.png', disposition='inline')
     return mail
+
+
+EMAIL_LOGO = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                          'static', 'universalAddons', 'brand', 'indianscloud-email-logo.png')
+
+
+def _email_logo(path=None):
+    try:
+        with open(path or EMAIL_LOGO, 'rb') as handle:
+            data = handle.read(512 * 1024)
+        return data if data.startswith(b'\x89PNG') else b''
+    except OSError:
+        return b''
 
 
 def sendmail(address, mail, runner=subprocess.run):

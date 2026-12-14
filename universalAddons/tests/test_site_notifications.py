@@ -877,3 +877,32 @@ class SenderHostname(SimpleTestCase):
             class R:
                 stdout = b'mail.example.net\n'
             self.assertEqual(nsvc.hostname(runner=lambda *a, **k: R()), 'mail.example.net')
+
+
+class EmailLogo(SimpleTestCase):
+
+    def _record(self):
+        return {'domain': 'example.com', 'email': 'owner@example.com', 'nonce': 'n' * 32}
+
+    def test_logo_is_inline_and_referenced(self):
+        from unittest import mock
+        from universalAddons.notify import sites as nsites
+        with mock.patch.object(nsites, 'panel_url', side_effect=lambda path: 'https://panel/' + path), \
+                mock.patch.object(nsites, 'make_token', return_value='t'):
+            mail = nsites.build_message(self._record(), 'Website created', 'Body', 'info')
+        html_part = mail.get_body(preferencelist=('html',))
+        images = [p for p in mail.walk() if p.get_content_type() == 'image/png']
+        self.assertEqual(len(images), 1)
+        cid = images[0]['Content-ID'].strip('<>')
+        self.assertIn('cid:%s' % cid, html_part.get_content())
+        self.assertTrue(images[0].get_content().startswith(b'\x89PNG'))
+
+    def test_falls_back_to_text_header_without_logo(self):
+        from unittest import mock
+        from universalAddons.notify import sites as nsites
+        with mock.patch.object(nsites, '_email_logo', return_value=b''), \
+                mock.patch.object(nsites, 'panel_url', side_effect=lambda path: 'https://panel/' + path), \
+                mock.patch.object(nsites, 'make_token', return_value='t'):
+            mail = nsites.build_message(self._record(), 'Website created', 'Body', 'info')
+        self.assertFalse([p for p in mail.walk() if p.get_content_type() == 'image/png'])
+        self.assertIn('IndiansCloud &middot; example.com', mail.get_body(preferencelist=('html',)).get_content())
