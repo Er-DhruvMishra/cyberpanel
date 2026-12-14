@@ -22,7 +22,7 @@ class TokenTests(PanelTestCase):
     def test_hashed_at_rest_and_shown_once(self):
         token, plaintext = tokens.create_token(self.res_a, 'WHMCS', ['provisioning'])
         self.assertRegex(plaintext, tokens.TOKEN_RE.pattern)
-        secret = plaintext.rsplit('_', 1)[1]
+        secret = tokens.TOKEN_RE.match(plaintext).group(2)   # the secret itself may contain '_'
         row = ApiToken.objects.get(pk=token.pk)
         self.assertEqual(row.token_hash, tokens.hash_secret(secret))
         self.assertNotIn(secret, ' '.join(str(v) for v in row.__dict__.values()))

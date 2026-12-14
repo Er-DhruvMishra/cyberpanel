@@ -113,7 +113,12 @@ def _json(response):
 
 def account_info(account):
     sites = list(account.websites_set.all().order_by('domain').values_list('domain', flat=True))
+    first = account.websites_set.select_related('package').order_by('domain').first()
     return {
+        'package': first.package.packageName if first else '',
+        # Administrators cannot be suspended or terminated through the API, so billing systems
+        # must not import them as client services.
+        'is_admin': account.acl.name == 'admin' or account.type == 1,
         'username': account.userName,
         'email': account.email,
         'firstName': account.firstName,

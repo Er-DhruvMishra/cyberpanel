@@ -53,6 +53,8 @@ $service = array_merge($server, array(
 $meta = indianscloud_MetaData();
 check('metadata port', $meta['DefaultSSLPort'] === '8090');
 check('config options', count(indianscloud_ConfigOptions()) === 6);
+check('list accounts metadata', $meta['ListAccountsUniqueIdentifierField'] === 'username');
+check('list accounts function', function_exists('indianscloud_ListAccounts'));
 check('notify email: client', indianscloud_notify_email(array('configoption6' => 'client', 'clientsdetails' => array('email' => 'owner@example.com'))) === 'owner@example.com');
 check('notify email: default is client', indianscloud_notify_email(array('clientsdetails' => array('email' => 'owner@example.com'))) === 'owner@example.com');
 check('notify email: none', indianscloud_notify_email(array('configoption6' => 'none', 'clientsdetails' => array('email' => 'owner@example.com'))) === '');

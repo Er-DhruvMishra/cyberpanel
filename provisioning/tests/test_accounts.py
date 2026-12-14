@@ -57,6 +57,13 @@ class IsolationTests(Base):
         _, data = self.call(api_views.list_accounts, {}, token=self.tok_admin)
         self.assertEqual(len(data['accounts']), 5)
 
+    def test_list_marks_admins_and_gives_package_for_billing_sync(self):
+        _, data = self.call(api_views.list_accounts, {}, token=self.tok_admin)
+        rows = {a['username']: a for a in data['accounts']}
+        self.assertTrue(all('package' in a and 'is_admin' in a for a in rows.values()))
+        self.assertTrue(any(a['is_admin'] for a in rows.values()))
+        self.assertFalse(rows['user_a']['is_admin'])
+
     def test_read_token_cannot_provision(self):
         status, data = self.call(api_views.suspend_account, {'username': 'user_a'}, token=self.tok_a_read)
         self.assertEqual((status, data['status']), (403, 0))

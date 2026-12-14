@@ -262,7 +262,9 @@ def authenticate(request, required_scope):
         raise TokenError('This API token has expired.')
     address = client_ip(request)
     if not ip_allowed(token, address):
-        raise TokenError('This API token is not allowed from this IP address.', 403)
+        # The secret already matched, so naming the caller's own address helps fix the allowlist.
+        raise TokenError('This API token is not allowed from this IP address (the request came from %s).'
+                         % (address or 'an unknown address'), 403)
     if not scope_allows(token.scope_list(), required_scope):
         raise TokenError("This API token lacks the '%s' scope." % required_scope, 403)
 

@@ -35,6 +35,10 @@ function indianscloud_MetaData()
         'DefaultSSLPort' => '8090',
         'ServiceSingleSignOnLabel' => 'Log in to IndiansCloud',
         'AdminSingleSignOnLabel' => 'Log in to IndiansCloud',
+        // WHMCS Server Sync (Utilities > Server Sync): one service per panel account.
+        'ListAccountsUniqueIdentifierDisplayName' => 'Username',
+        'ListAccountsUniqueIdentifierField' => 'username',
+        'ListAccountsProductField' => 'configoption1',
     );
 }
 
@@ -309,6 +313,40 @@ function indianscloud_error(Exception $e)
 /* ------------------------------------------------------------------------------------------
  * Module functions
  * ---------------------------------------------------------------------------------------- */
+
+/**
+ * WHMCS Server Sync: the panel accounts this token manages, one per service (username, first
+ * website as the domain, that website's package as the product). Administrator accounts are left
+ * out: the API refuses to suspend or terminate them, so they must not become client services.
+ */
+function indianscloud_ListAccounts(array $params)
+{
+    try {
+        $data = indianscloud_call($params, 'accounts/list');
+        $ip = !empty($params['serverip']) ? (string) $params['serverip'] : '';
+        $accounts = array();
+        foreach ((array) (isset($data['accounts']) ? $data['accounts'] : array()) as $account) {
+            if (!is_array($account) || !empty($account['is_admin']) || empty($account['username'])) {
+                continue;
+            }
+            $sites = isset($account['websites']) ? array_values((array) $account['websites']) : array();
+            $state = isset($account['state']) ? strtoupper((string) $account['state']) : 'ACTIVE';
+            $accounts[] = array(
+                'email' => isset($account['email']) ? (string) $account['email'] : '',
+                'username' => (string) $account['username'],
+                'domain' => count($sites) ? (string) $sites[0] : '',
+                'uniqueIdentifier' => (string) $account['username'],
+                'product' => isset($account['package']) ? (string) $account['package'] : '',
+                'primaryip' => $ip,
+                'created' => date('Y-m-d H:i:s'),
+                'status' => $state === 'SUSPENDED' ? 'Suspended' : 'Active',
+            );
+        }
+        return array('success' => true, 'accounts' => $accounts);
+    } catch (Exception $e) {
+        return array('success' => false, 'error' => $e->getMessage());
+    }
+}
 
 function indianscloud_TestConnection(array $params)
 {
