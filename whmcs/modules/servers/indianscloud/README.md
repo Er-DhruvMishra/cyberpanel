@@ -164,3 +164,21 @@ defaults, SSO, usage rows and the client area.
 | `API access is not enabled for this account` | Users > API Access |
 | `This API token lacks the 'provisioning' scope` | Create a Provisioning token |
 | `Package not found` | Option 1 must match the panel package name |
+
+### Website update e-mails
+
+Product option 6, **Website Update Emails** (`client` by default, or `none`), sends the client's
+e-mail address as `notifyEmail` when the account is created. The client then receives the
+website's creation report, monthly uptime summary, down/recovered alerts, resource and attack
+alerts, change notices and malware findings. They can change or unsubscribe from them on the
+website's Notifications card or with the link in every e-mail.
+
+### Moving from the old CyberPanel module
+
+1. In the panel: Users → API Access, enable API for the account WHMCS uses; then `/apitokens/`,
+   create a **Provisioning** token.
+2. In WHMCS: Setup → Servers → add a server of type **IndiansCloud** with this panel's hostname
+   (and its current IP), port 8090, SSL on, the token in the Password field. Test Connection.
+3. Edit each product that used the CyberPanel server: Module Settings → IndiansCloud, pick the
+   new server group, set the package name, Save. Existing services keep their usernames, so
+   suspend, unsuspend, terminate and SSO work on them after the switch.

@@ -52,7 +52,11 @@ $service = array_merge($server, array(
 // metadata and options
 $meta = indianscloud_MetaData();
 check('metadata port', $meta['DefaultSSLPort'] === '8090');
-check('config options', count(indianscloud_ConfigOptions()) === 5);
+check('config options', count(indianscloud_ConfigOptions()) === 6);
+check('notify email: client', indianscloud_notify_email(array('configoption6' => 'client', 'clientsdetails' => array('email' => 'owner@example.com'))) === 'owner@example.com');
+check('notify email: default is client', indianscloud_notify_email(array('clientsdetails' => array('email' => 'owner@example.com'))) === 'owner@example.com');
+check('notify email: none', indianscloud_notify_email(array('configoption6' => 'none', 'clientsdetails' => array('email' => 'owner@example.com'))) === '');
+check('notify email: invalid dropped', indianscloud_notify_email(array('clientsdetails' => array('email' => 'not-an-email'))) === '');
 
 // credentials
 $c = indianscloud_credentials(array('serveraccesshash' => "token=$token\nallow_self_signed=1"));

@@ -69,12 +69,32 @@ function indianscloud_ConfigOptions()
             'Default' => '1',
             'Description' => 'How many websites the account may create (0 = unlimited for resellers)',
         ),
+        'Website Update Emails' => array(
+            'Type' => 'dropdown',
+            'Options' => 'client,none',
+            'Default' => 'client',
+            'Description' => 'Send the client IndiansCloud website e-mails (creation report, monthly uptime, down, resource and attack alerts, changes, malware)',
+        ),
     );
 }
 
 /* ------------------------------------------------------------------------------------------
  * Helpers
  * ---------------------------------------------------------------------------------------- */
+
+/** Website update e-mails: the client's address unless the product option is "none". */
+function indianscloud_notify_email(array $params)
+{
+    $mode = isset($params['configoption6']) ? strtolower(trim((string) $params['configoption6'])) : 'client';
+    if ($mode === 'none') {
+        return '';
+    }
+    $email = '';
+    if (isset($params['clientsdetails']['email'])) {
+        $email = trim((string) $params['clientsdetails']['email']);
+    }
+    return filter_var($email, FILTER_VALIDATE_EMAIL) ? $email : '';
+}
 
 /** Parse the server credentials: token, TLS options. */
 function indianscloud_credentials(array $params)
@@ -245,6 +265,7 @@ function indianscloud_service_map(array $params)
         'acl' => $acl,
         'reseller' => $reseller,
         'websitesLimit' => $limit,
+        'notifyEmail' => indianscloud_notify_email($params),
         'email' => isset($client['email']) ? $client['email'] : '',
         'firstName' => indianscloud_clean_text(isset($client['firstname']) ? $client['firstname'] : '', 50),
         'lastName' => indianscloud_clean_text(isset($client['lastname']) ? $client['lastname'] : '', 50),
@@ -326,6 +347,7 @@ function indianscloud_CreateAccount(array $params)
             'php' => $map['php'],
             'acl' => $map['acl'],
             'websitesLimit' => $map['websitesLimit'],
+            'notifyEmail' => $map['notifyEmail'],
             'firstName' => $map['firstName'],
             'lastName' => $map['lastName'],
         ));
