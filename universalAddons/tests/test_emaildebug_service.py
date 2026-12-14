@@ -294,7 +294,7 @@ class QueueSpamAndSend(unittest.TestCase):
             return SimpleNamespace(returncode=0, stderr='')
         message_id = s.send_test_message('from@example.com', 'to@example.org', 'mail.example.com', runner=runner)
         argv, kwargs = calls[0]
-        self.assertEqual(argv, ['sendmail', '-f', 'from@example.com', '--', 'to@example.org'])
+        self.assertEqual(argv, [__import__('universalAddons.notify.service', fromlist=['x']).sendmail_path(), '-f', 'from@example.com', '--', 'to@example.org'])
         self.assertIn('Message-ID: <%s>' % message_id, kwargs['input'])
         self.assertTrue(message_id.endswith('@mail.example.com'))
 

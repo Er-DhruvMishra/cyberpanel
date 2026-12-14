@@ -88,7 +88,7 @@ def monitor():
         # Administrators without notification settings: the same e-mail as before.
         body = 'To: %s\nSubject: [IndiansCloud] %d certificate(s) need attention on %s\n\n%s\n' % (
             ', '.join(recipients), len(rows), hostname, text)
-        subprocess.run(['sendmail', '--'] + recipients, input=body, universal_newlines=True, timeout=60)
+        subprocess.run([_sendmail_path(), '--'] + recipients, input=body, universal_newlines=True, timeout=60)
         sent['recipients'] = len(recipients)
 
     from universalAddons import notify
@@ -143,3 +143,11 @@ ACTIONS = {
     'monitor_cron': lambda enable=True: monitor_cron(bool(enable)),
     'monitor_status': lambda: {'enabled': os.path.exists(CRON_FILE)},
 }
+
+
+def _sendmail_path():
+    try:
+        from universalAddons.notify.service import sendmail_path
+        return sendmail_path()
+    except Exception:
+        return '/usr/sbin/sendmail'

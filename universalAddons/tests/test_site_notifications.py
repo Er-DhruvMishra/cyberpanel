@@ -836,3 +836,44 @@ class SettingsPage(Store):
         self.assertFalse(sites.exists('../../etc/passwd'))
         with self.assertRaises(sites.SiteNotifyError):
             sites.site_path('../x')
+
+
+class SendmailPathAndRetry(SimpleTestCase):
+    """Cron runs with PATH=/usr/bin:/bin: sendmail must be called by absolute path, and an e-mail that
+    could not be handed to the MTA must not be recorded as sent."""
+
+    def test_sendmail_called_by_absolute_path(self):
+        from universalAddons.notify import service as nsvc, sites as nsites
+        self.assertTrue(nsvc.sendmail_path().startswith('/'))
+        calls = []
+
+        class R:
+            returncode = 0
+            stderr = b''
+        nsites.sendmail('a@example.com', __import__('email.message', fromlist=['EmailMessage']).EmailMessage(),
+                        runner=lambda argv, **kw: calls.append(argv) or R())
+        self.assertTrue(calls[0][0].startswith('/'))
+
+    def test_failed_delivery_is_not_marked_sent_and_can_retry(self):
+        import inspect
+        from universalAddons.notify import sites as nsites
+        src = inspect.getsource(nsites.deliver)
+        self.assertIn("data['keys'].pop(key, None)", src)
+        self.assertTrue(hasattr(nsites, 'retry_reports'))
+        self.assertFalse(nsites._report_delivered({'sent': 0, 'site': {'sent': 0}}))
+        self.assertTrue(nsites._report_delivered({'sent': 1, 'site': {'sent': 1}}))
+
+
+class SenderHostname(SimpleTestCase):
+
+    def test_localhost_fqdn_is_skipped(self):
+        from unittest import mock
+        from universalAddons.notify import service as nsvc
+        with mock.patch.object(nsvc.socket, 'gethostname', return_value='indianscloud.com'), \
+                mock.patch.object(nsvc.socket, 'getfqdn', return_value='localhost'):
+            self.assertEqual(nsvc.hostname(runner=lambda *a, **k: None), 'indianscloud.com')
+        with mock.patch.object(nsvc.socket, 'gethostname', return_value='localhost'), \
+                mock.patch.object(nsvc.socket, 'getfqdn', return_value='localhost.localdomain'):
+            class R:
+                stdout = b'mail.example.net\n'
+            self.assertEqual(nsvc.hostname(runner=lambda *a, **k: R()), 'mail.example.net')

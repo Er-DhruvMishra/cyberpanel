@@ -88,7 +88,7 @@ def _notify_failure(policy_id, errors):
         def legacy(recipients):
             body = 'To: %s\nSubject: [IndiansCloud] Backup policy %s had errors on %s\n\n%s\n' % (
                 ', '.join(recipients), policy_id, host, '\n'.join(errors))
-            subprocess.run(['sendmail', '--'] + recipients, input=body, universal_newlines=True, timeout=60)
+            subprocess.run([_sendmail_path(), '--'] + recipients, input=body, universal_newlines=True, timeout=60)
 
         from universalAddons import notify
         notify.notify_admins('backup_failure', 'Backup policy %s had errors on %s' % (policy_id, host),
@@ -309,3 +309,11 @@ ACTIONS = {
     'user_restore': user_restore,
     'user_restore_run': user_restore_run,
 }
+
+
+def _sendmail_path():
+    try:
+        from universalAddons.notify.service import sendmail_path
+        return sendmail_path()
+    except Exception:
+        return '/usr/sbin/sendmail'

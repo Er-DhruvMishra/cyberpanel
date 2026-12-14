@@ -630,8 +630,16 @@ def send_test_message(sender, recipient, hostname, runner=subprocess.run):
         'Date: %s\n\nThis is a test message sent by the IndiansCloud email debugger.\n'
         % (sender, recipient, message_id, time.strftime('%a, %d %b %Y %H:%M:%S %z'))
     )
-    out = runner(['sendmail', '-f', sender, '--', recipient], input=body, stdout=subprocess.PIPE,
+    out = runner([_sendmail_path(), '-f', sender, '--', recipient], input=body, stdout=subprocess.PIPE,
                  stderr=subprocess.PIPE, universal_newlines=True, timeout=60)
     if out.returncode != 0:
         raise RuntimeError((out.stderr or 'sendmail failed').strip()[:500])
     return message_id.strip('<>')
+
+
+def _sendmail_path():
+    try:
+        from universalAddons.notify.service import sendmail_path
+        return sendmail_path()
+    except Exception:
+        return '/usr/sbin/sendmail'

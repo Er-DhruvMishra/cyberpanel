@@ -332,11 +332,34 @@ def verify(secret, timestamp, body, signature):
     return hmac.compare_digest(sign(secret, timestamp, body), signature or '')
 
 
-def hostname():
+def _real_domain(name):
+    name = (name or '').strip().strip('.').lower()
+    return name if '.' in name and not name.startswith('localhost') and name != 'localdomain' else ''
+
+
+def hostname(runner=None):
+    """The server's mail domain for From addresses. `socket.getfqdn()` alone can return "localhost"
+    (it did on the production server), and Gmail rejects mail from noreply@localhost (5.7.26), so
+    prefer the system hostname, then Postfix's myhostname, then the FQDN."""
+    candidates = []
     try:
-        return socket.getfqdn() or 'localhost'
+        candidates.append(socket.gethostname())
     except OSError:
-        return 'localhost'
+        pass
+    try:
+        result = (runner or subprocess.run)(['/usr/sbin/postconf', '-h', 'myhostname'], stdout=subprocess.PIPE,
+                                            stderr=subprocess.DEVNULL, timeout=10)
+        candidates.append((result.stdout or b'').decode('utf-8', 'replace'))
+    except Exception:
+        pass
+    try:
+        candidates.append(socket.getfqdn())
+    except OSError:
+        pass
+    for name in candidates:
+        if _real_domain(name):
+            return _real_domain(name)
+    return 'localhost'
 
 
 def _subject(message):
@@ -348,12 +371,22 @@ def _plain_text(message):
                                                         message['severity'])
 
 
+
+def sendmail_path():
+    """The MTA's sendmail binary by absolute path: cron jobs run with PATH=/usr/bin:/bin, which does
+    not include /usr/sbin, so a bare 'sendmail' fails there ("No such file or directory")."""
+    import shutil
+    for path in ('/usr/sbin/sendmail', '/usr/lib/sendmail'):
+        if os.path.exists(path):
+            return path
+    return shutil.which('sendmail', path=os.environ.get('PATH', '') + ':/usr/sbin:/usr/lib') or '/usr/sbin/sendmail'
+
 def send_email(address, message, runner=subprocess.run):
     mail = EmailMessage()
     mail['To'] = address
     mail['Subject'] = _subject(message)
     mail.set_content('%s\n\n-- IndiansCloud on %s\n' % (message['body'], message['host']))
-    result = runner(['sendmail', '-i', '--', address], input=mail.as_bytes(), stdout=subprocess.PIPE,
+    result = runner([sendmail_path(), '-i', '--', address], input=mail.as_bytes(), stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE, timeout=60)
     if result.returncode != 0:
         raise NotifyError('sendmail failed: %s' % (result.stderr or b'').decode('utf-8', 'replace')[-200:])

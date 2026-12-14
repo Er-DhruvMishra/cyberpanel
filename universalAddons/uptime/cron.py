@@ -75,6 +75,7 @@ def site_tasks(db, now, service):
     sites.process_pending(now, monitor_maker=lambda record, info: service.save_site_monitor(
         db, info.get('owner_id') or record['owner_id'], record['domain'], https=record['pending'].get('ssl') == 'issued',
         down_minutes=record['down_minutes']))
+    sites.retry_reports(now)
     sites.send_monthly(db, now)
 
 

@@ -179,7 +179,7 @@ class ExistingEmails(Store):
                 mock.patch('universalAddons.backupv2.actions.subprocess.run') as run:
             backup._notify_failure('nightly', ['site.com: failed'])
         argv, kwargs = run.call_args
-        self.assertEqual(argv[0], ['sendmail', '--', 'a@example.com'])
+        self.assertEqual(argv[0], [service.sendmail_path(), '--', 'a@example.com'])
         self.assertIn('Subject: [IndiansCloud] Backup policy nightly had errors on h.example', kwargs['input'])
 
 

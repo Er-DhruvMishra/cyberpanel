@@ -478,7 +478,7 @@ def build_message(record, title, body, severity='info', body_html=None, now=None
 def sendmail(address, mail, runner=subprocess.run):
     """Hand the message to the local MTA, as the notification centre does."""
     sender = 'noreply@%s' % service.hostname()
-    result = runner(['sendmail', '-i', '-f', sender, '--', address], input=mail.as_bytes(), stdout=subprocess.PIPE,
+    result = runner([service.sendmail_path(), '-i', '-f', sender, '--', address], input=mail.as_bytes(), stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE, timeout=60)
     if result.returncode != 0:
         raise SiteNotifyError('sendmail failed: %s' % (result.stderr or b'').decode('utf-8', 'replace')[-200:])
@@ -542,6 +542,14 @@ def deliver(domain, event, title, body, severity='info', key=None, state=None, r
         sent, errors = 0, [str(exc)[:200]]
     with locked(domain):
         data = load_state(domain)
+        if not sent:
+            # Not delivered: forget the de-duplication entry and the rate-limit slot, so a retry
+            # (or the next check) can send it instead of treating it as a duplicate.
+            if previous is None:
+                data['keys'].pop(key, None)
+            else:
+                data['keys'][key] = previous
+            data['sent'] = [t for t in data['sent'] if t != now]
         _log(data, now, event, title, severity, 'e-mailed' if sent else 'failed: %s' % '; '.join(errors))
         save_state(domain, data)
     return {'sent': sent, 'skipped': '', 'errors': errors}
@@ -820,6 +828,51 @@ def set_monitor(domain, monitor_id):
             save(record)
 
 
+REPORT_RETRY_SECONDS = 24 * 3600
+
+
+def _report_delivered(result):
+    site = (result or {}).get('site', result) or {}
+    return bool(site.get('sent'))
+
+
+def _send_report(domain, record, info, now, info_reader=None, sender=None, lookup=None):
+    """Send the creation report; record it as sent only when the site e-mail was delivered."""
+    title, text, page = creation_report((info_reader or collect_creation_info)(domain, record))
+    result = send_event(domain, 'report', title, text, 'info', key='report', state='sent', now=now, html_body=page,
+                        owner_id=info.get('owner_id'), sender=sender, lookup=lookup or site_lookup)
+    if not _report_delivered(result):
+        return False
+    with locked(domain):
+        current = load(domain)
+        if current:
+            current['report_sent'] = int(now)
+            save(current)
+    return True
+
+
+def retry_reports(now=None, lookup=site_lookup, info_reader=collect_creation_info, sender=None):
+    """Minute cron: creation reports that could not be e-mailed (e.g. the MTA was unavailable) are
+    retried for a day after the website was created."""
+    now = time.time() if now is None else now
+    sent = []
+    for domain in list_domains():
+        record = load(domain)
+        if not record or record['status'] != 'active' or record.get('report_sent') or not record.get('email'):
+            continue
+        if not record['events'].get('report', True) or now - record.get('created', now) > REPORT_RETRY_SECONDS:
+            continue
+        info = lookup(domain)
+        if info is None:
+            continue
+        try:
+            if _send_report(domain, record, info, now, info_reader, sender, lookup):
+                sent.append(domain)
+        except Exception:
+            pass
+    return sent
+
+
 def process_pending(now=None, lookup=site_lookup, info_reader=collect_creation_info, sender=None,
                     monitor_maker=None):
     """Minute cron: subscriptions of websites being created. When the creation finished, link the
@@ -853,14 +906,9 @@ def process_pending(now=None, lookup=site_lookup, info_reader=collect_creation_i
             except Exception:
                 pass
         try:
-            title, text, page = creation_report(info_reader(domain, record))
-            send_event(domain, 'report', title, text, 'info', key='report', state='sent', now=now, html_body=page,
-                       owner_id=info.get('owner_id'), sender=sender, lookup=lookup)
-            with locked(domain):
-                current = load(domain)
-                if current:
-                    current['report_sent'] = int(now)
-                    save(current)
+            if not _send_report(domain, record, info, now, info_reader, sender, lookup):
+                done.append(domain)
+                continue
             if record['pending'].get('ssl') == 'pending':
                 # The daily retries stay quiet (7 days) until the outcome changes.
                 mark_sent(domain, event_key(domain, 'ssl'), 'pending')
