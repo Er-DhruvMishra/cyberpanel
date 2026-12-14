@@ -9,7 +9,7 @@
 # Run by cyberpanel.sh after a fresh install and by plogical/upgrade.py after an upgrade.
 # Manual use:   bash /usr/local/CyberCP/install/indianscloud_server_setup.sh [step ...]
 # Steps:        repos swap postfix dovecot_dh php_memory php_opcache_cli pdns sieve rclone
-#               mailscanner webterminal cockpit mcelog cron migrate   (default: all, in that order)
+#               mailscanner webterminal cockpit mcelog fallback_vhost cron migrate   (default: all, in that order)
 # Skip a step:  INDIANSCLOUD_SKIP="sieve rclone" bash indianscloud_server_setup.sh
 
 set -u
@@ -297,6 +297,80 @@ step_mcelog() {
   fi
 }
 
+step_fallback_vhost() {
+  # Hostnames with no site of their own on a listener (a new site whose certificate is not issued
+  # yet, a site created without SSL opened over https, a domain pointed here before it is added)
+  # got OpenLiteSpeed's bare 404. A catch-all "IndiansCloudDefault" site serves the IndiansCloud
+  # coming-soon page instead and still answers Let's Encrypt HTTP challenges. The SSL listeners'
+  # default certificate becomes the panel's own (hostname) certificate.
+  local conf=/usr/local/lsws/conf/httpd_config.conf root=/usr/local/lsws/IndiansCloudDefault
+  local vdir=/usr/local/lsws/conf/vhosts/IndiansCloudDefault page=$CP/index.html
+  [ -f "$conf" ] && [ -s "$page" ] || return 0
+  mkdir -p "$root/html" "$vdir"
+  cmp -s "$page" "$root/html/index.html" || { cp -f "$page" "$root/html/index.html"; chmod 644 "$root/html/index.html"; }
+  cat > "$vdir/vhost.conf.new" <<'VHC'
+docRoot                   $VH_ROOT/html/
+enableGzip                1
+
+index  {
+  useServer               0
+  indexFiles              index.html
+  autoIndex               0
+}
+
+errorpage 404 {
+  url                     /index.html
+}
+
+context /.well-known/acme-challenge {
+  location                /usr/local/lsws/Example/html/.well-known/acme-challenge
+  allowBrowse             1
+}
+VHC
+  cmp -s "$vdir/vhost.conf.new" "$vdir/vhost.conf" && rm -f "$vdir/vhost.conf.new" || mv -f "$vdir/vhost.conf.new" "$vdir/vhost.conf"
+  chown -R lsadm:lsadm "$vdir"; chmod 750 "$vdir"; chmod 640 "$vdir/vhost.conf"
+  # Default certificate: the panel's own hostname certificate (its Let's Encrypt copy when present).
+  local cert="" key="" cn
+  cn=$(openssl x509 -in /usr/local/lscp/conf/cert.pem -noout -subject 2>/dev/null | sed -n 's/.*CN *= *\([^,/]*\).*/\1/p')
+  if [ -n "$cn" ] && [ -s "/etc/letsencrypt/live/$cn/fullchain.pem" ] && \
+     openssl x509 -in "/etc/letsencrypt/live/$cn/fullchain.pem" -noout -checkend 86400 >/dev/null 2>&1; then
+    cert=/etc/letsencrypt/live/$cn/fullchain.pem; key=/etc/letsencrypt/live/$cn/privkey.pem
+  fi
+  local tmp; tmp=$(mktemp) || return 0
+  CERT="$cert" KEY="$key" python3 - "$conf" "$tmp" <<'PYF' || { rm -f "$tmp"; log "fallback_vhost: could not prepare httpd_config"; return 0; }
+import os, re, sys
+src, out = sys.argv[1], sys.argv[2]
+text = open(src).read()
+block = ('virtualhost IndiansCloudDefault {\n'
+         '  vhRoot                  /usr/local/lsws/IndiansCloudDefault/\n'
+         '  configFile              $SERVER_ROOT/conf/vhosts/IndiansCloudDefault/vhost.conf\n'
+         '  allowSymbolLink         0\n  enableScript            0\n  restrained              1\n}\n')
+if 'virtualhost IndiansCloudDefault {' not in text:
+    m = re.search(r'^virtualhost ', text, re.M)
+    text = text[:m.start()] + block + '\n' + text[m.start():] if m else text + '\n' + block
+cert, key = os.environ.get('CERT'), os.environ.get('KEY')
+def fix_listener(m):
+    body = m.group(0)
+    if not re.search(r'^\s*map\s+IndiansCloudDefault\s+\*\s*$', body, re.M):
+        body = re.sub(r'\n\}\s*$', '\n  map                     IndiansCloudDefault *\n}', body)
+    if cert and re.search(r'^\s*secure\s+1', body, re.M):
+        body = re.sub(r'^(\s*keyFile\s+).*$', lambda x: x.group(1) + key, body, flags=re.M)
+        body = re.sub(r'^(\s*certFile\s+).*$', lambda x: x.group(1) + cert, body, flags=re.M)
+    return body
+text = re.sub(r'^listener [^\n]*\{\n.*?^\}', fix_listener, text, flags=re.M | re.S)
+open(out, 'w').write(text)
+PYF
+  if cmp -s "$tmp" "$conf"; then rm -f "$tmp"; return 0; fi
+  backup "$conf"; cat "$tmp" > "$conf"; rm -f "$tmp"
+  /usr/local/lsws/bin/lswsctrl restart >/dev/null 2>&1; sleep 3
+  if systemctl is-active --quiet lsws && curl -s -o /dev/null -m 10 http://127.0.0.1/; then
+    log "fallback_vhost: unmatched hostnames now show the IndiansCloud page${cert:+ (default certificate: ${cert%/fullchain.pem})}"
+  else
+    cp -p "$conf.bak-indianscloud-$STAMP" "$conf"; /usr/local/lsws/bin/lswsctrl restart >/dev/null 2>&1
+    log "fallback_vhost: OpenLiteSpeed did not come back, restored the previous httpd_config"
+  fi
+}
+
 step_cron() {
   [ -d "$CP/universalAddons" ] || return 0
   write_cron() {
@@ -328,7 +402,7 @@ step_migrate() {
 
 # --------------------------------------------------------------------------------------------
 [ "$(id -u)" -eq 0 ] || { echo "Run as root." >&2; exit 1; }
-ALL="repos swap postfix dovecot_dh php_memory php_opcache_cli pdns sieve rclone mailscanner webterminal cockpit mcelog cron migrate"
+ALL="repos swap postfix dovecot_dh php_memory php_opcache_cli pdns sieve rclone mailscanner webterminal cockpit mcelog fallback_vhost cron migrate"
 STEPS=${*:-$ALL}
 SKIP=" ${INDIANSCLOUD_SKIP:-} "
 log "IndiansCloud server setup started ($STEPS)"
