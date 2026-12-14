@@ -40,6 +40,8 @@ def _body(request):
         data = json.loads(request.body or b'{}')
     except (ValueError, UnicodeDecodeError):
         raise AccountError('The request body must be JSON.')
+    if data == []:
+        data = {}   # PHP encodes an empty array as [] (e.g. WHMCS Test Connection with no fields)
     if not isinstance(data, dict):
         raise AccountError('The request body must be a JSON object.')
     return data

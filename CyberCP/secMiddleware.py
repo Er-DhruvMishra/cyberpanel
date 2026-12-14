@@ -157,6 +157,10 @@ class secMiddleware:
                     data = json.loads(request.body)
                 except:
                     data = request.POST
+                if not hasattr(data, 'items'):
+                    # A JSON list or scalar body (e.g. PHP's json_encode([]) is "[]"): there are no
+                    # named fields to screen; the view rejects bodies it cannot use.
+                    data = {}
 
                 # Skip the input character validation for the webmail app.
                 # All webmail input (message bodies, subjects, recipient names,

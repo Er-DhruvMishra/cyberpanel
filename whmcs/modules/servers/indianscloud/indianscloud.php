@@ -168,7 +168,8 @@ function indianscloud_call(array $params, $endpoint, array $payload = array())
         throw new Exception('No API token: put an IndiansCloud token (ictk_...) in the server Password or Access Hash field.');
     }
     $url = indianscloud_base_url($params) . $endpoint;
-    $body = json_encode($payload);
+    // An empty PHP array encodes as [] (a JSON list); the API expects an object.
+    $body = empty($payload) ? '{}' : json_encode($payload);
     $headers = array(
         'Content-Type: application/json',
         'Accept: application/json',

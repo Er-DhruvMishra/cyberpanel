@@ -122,3 +122,12 @@ class FileManagerFilenameTests(unittest.TestCase):
     def test_parentheses_still_blocked_outside_the_file_manager(self):
         response = self._post('/websites/submitWebsiteCreation', {'domainName': 'a(b).com'})
         self.assertNotEqual(b'view-reached', response.content)
+
+
+class NonObjectJsonBody(unittest.TestCase):
+
+    def test_json_list_body_does_not_crash_the_filter(self):
+        request = RequestFactory().post('/api/v2/verify', data='[]', content_type='application/json')
+        request.session = {}
+        response = secMiddleware(lambda unused_request: HttpResponse('view-reached'))(request)
+        self.assertEqual(b'view-reached', response.content)
