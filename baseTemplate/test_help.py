@@ -260,3 +260,17 @@ class NoVendorLinks(SimpleTestCase):
                         continue
                     offending.append('%s:%d %s' % (rel, number, url))
         self.assertEqual(offending, [], 'Links to cyberpanel.net remain:\n' + '\n'.join(offending))
+
+
+class WhmcsModuleDownload(SimpleTestCase):
+    """The zip offered in the Help centre must hold the same module files as the repository."""
+
+    def test_zip_matches_module_source(self):
+        import os
+        import zipfile
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        zpath = os.path.join(root, 'baseTemplate', 'static', 'baseTemplate', 'downloads', 'indianscloud-whmcs-module.zip')
+        with zipfile.ZipFile(zpath) as z:
+            for name in ('indianscloud.php', 'templates/overview.tpl', 'README.md'):
+                with open(os.path.join(root, 'whmcs', 'modules', 'servers', 'indianscloud', name), 'rb') as handle:
+                    self.assertEqual(z.read('modules/servers/indianscloud/' + name), handle.read(), name)

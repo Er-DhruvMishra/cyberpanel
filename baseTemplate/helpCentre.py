@@ -30,6 +30,7 @@ CATEGORIES = (
                  'google-drive-backup', 'incremental-backups', 'incremental-backup-destinations',
                  'incremental-backup-restore', 'backup-v2')),
     ('Security and server', ('imunify', 'modsecurity', 'cloudlinux', 'litespeed-enterprise')),
+    ('Billing', ('whmcs-module',)),
 )
 
 _SAFE_HREF = re.compile(r'^(/(?!/)|#|https://|http://)')

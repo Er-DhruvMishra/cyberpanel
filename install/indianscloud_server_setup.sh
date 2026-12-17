@@ -9,7 +9,7 @@
 # Run by cyberpanel.sh after a fresh install and by plogical/upgrade.py after an upgrade.
 # Manual use:   bash /usr/local/CyberCP/install/indianscloud_server_setup.sh [step ...]
 # Steps:        repos swap postfix dovecot_dh php_memory php_opcache_cli pdns sieve rclone
-#               mailscanner webterminal cockpit mcelog fallback_vhost cron migrate   (default: all, in that order)
+#               mailscanner webterminal cockpit mcelog fallback_vhost hosts cron migrate   (default: all, in that order)
 # Skip a step:  INDIANSCLOUD_SKIP="sieve rclone" bash indianscloud_server_setup.sh
 
 set -u
@@ -371,6 +371,37 @@ PYF
   fi
 }
 
+step_hosts() {
+  # The server's own hostname must resolve to its public IP, not to loopback. A hostname on the
+  # 127.0.0.1 line made "indianscloud.com" mean 127.0.0.1 on the server itself: WHMCS on the same
+  # box reached the panel API as 127.0.0.1 (refused by an IP-limited token) and `hostname -f`
+  # gave "localhost", so e-mails went out as noreply@localhost.
+  local host ip tmp
+  host=$(hostname 2>/dev/null)
+  case "$host" in *.*) ;; *) return 0 ;; esac
+  case "$host" in localhost*|*.localdomain) return 0 ;; esac
+  ip=$(tr -d ' \n' < /etc/cyberpanel/machineIP 2>/dev/null)
+  [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 0
+  tmp=$(mktemp) || return 0
+  HOST="$host" IP="$ip" awk '
+    BEGIN { h = ENVIRON["HOST"]; ip = ENVIRON["IP"]; found = 0 }
+    /^[ \t]*#/ || NF == 0 { print; next }
+    {
+      if ($1 == "127.0.0.1" || $1 == "::1") {
+        out = $1; for (i = 2; i <= NF; i++) if ($i != h) out = out "   " $i
+        print out; next
+      }
+      if ($1 == ip) for (i = 2; i <= NF; i++) if ($i == h) found = 1
+      print
+    }
+    END { if (!found) print ip " " h }
+  ' /etc/hosts > "$tmp"
+  if cmp -s "$tmp" /etc/hosts; then rm -f "$tmp"; return 0; fi
+  backup /etc/hosts
+  cat "$tmp" > /etc/hosts; rm -f "$tmp"
+  log "hosts: $host now resolves to $ip (removed from the loopback lines)"
+}
+
 step_cron() {
   [ -d "$CP/universalAddons" ] || return 0
   write_cron() {
@@ -406,7 +437,7 @@ step_migrate() {
 
 # --------------------------------------------------------------------------------------------
 [ "$(id -u)" -eq 0 ] || { echo "Run as root." >&2; exit 1; }
-ALL="repos swap postfix dovecot_dh php_memory php_opcache_cli pdns sieve rclone mailscanner webterminal cockpit mcelog fallback_vhost cron migrate"
+ALL="repos swap postfix dovecot_dh php_memory php_opcache_cli pdns sieve rclone mailscanner webterminal cockpit mcelog fallback_vhost hosts cron migrate"
 STEPS=${*:-$ALL}
 SKIP=" ${INDIANSCLOUD_SKIP:-} "
 log "IndiansCloud server setup started ($STEPS)"
