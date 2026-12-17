@@ -662,3 +662,85 @@ class MoveBetweenDomains(SimpleTestCase):
         self.assertEqual(synced, ['admin.shop.example.com', 'shop.example.com'])
         self.assertEqual(store['shop-admin']['domain'], 'admin.shop.example.com')
         self.assertTrue(any('try-restart' in argv for argv in restarted))
+
+
+class RenameAndPath(SimpleTestCase):
+    """Renaming keeps files, port, env and state; swaps the unit; updates git deploy; a new path is
+    routed at once."""
+
+    def setUp(self):
+        app = svc.validate(spec(id='shop-admin', prefix='/admin/'), SITE, POLICY, {}, RUNTIMES)
+        app.update(port=20004, enabled=True, env={'API_KEY': 'k'})
+        self.store = {'shop-admin': app}
+        self.synced, self.runs, self.removed, self.units = [], [], [], []
+
+    def _patches(self, sync=None):
+        from universalAddons.apps import actions
+        return [mock.patch.object(actions, '_site', return_value=SITE),
+                mock.patch.object(actions.svc, 'load_apps', side_effect=lambda: dict(self.store)),
+                mock.patch.object(actions.svc, 'save_apps', side_effect=lambda apps: (self.store.clear(), self.store.update(apps))),
+                mock.patch.object(actions, '_write_unit', side_effect=lambda app: self.units.append(app['id'])),
+                mock.patch.object(actions, '_remove_unit', side_effect=lambda app_id: self.removed.append(app_id)),
+                mock.patch.object(actions, 'load_policy', return_value=POLICY),
+                mock.patch.object(actions.rt, 'installed', return_value=RUNTIMES),
+                mock.patch.object(actions.os.path, 'isdir', return_value=True),
+                mock.patch.object(actions, '_sync_vhost', side_effect=sync or (lambda d: self.synced.append(d) or True)),
+                mock.patch.object(actions.svc, 'run', side_effect=lambda argv: self.runs.append(argv) or (0, ''))]
+
+    def _run(self, fn, sync=None):
+        import contextlib
+        with contextlib.ExitStack() as stack:
+            for p in self._patches(sync):
+                stack.enter_context(p)
+            return fn()
+
+    def test_rename_keeps_files_port_env_and_swaps_unit(self):
+        from universalAddons.apps import actions
+        with mock.patch.object(actions, '_rename_references') as refs:
+            result = self._run(lambda: actions.save_app('shop.example.com', spec(id='store-admin', prefix='/admin/'),
+                                                        original_id='shop-admin'))
+        self.assertEqual(result['renamed_from'], 'shop-admin')
+        self.assertNotIn('shop-admin', self.store)
+        new = self.store['store-admin']
+        self.assertEqual((new['port'], new['dir'], new['env']), (20004, '/home/shop.example.com/apps/shop-admin', {'API_KEY': 'k'}))
+        self.assertIn('shop-admin', self.removed)
+        self.assertIn(['systemctl', 'enable', '--now', 'cp-app-store-admin.service'], self.runs)
+        refs.assert_called_once_with('shop-admin', 'store-admin', 'shop.example.com')
+
+    def test_rename_to_taken_name_refused(self):
+        from universalAddons.apps import actions
+        other = dict(self.store['shop-admin'], id='taken', prefix='/t/')
+        self.store['taken'] = other
+        with self.assertRaisesRegex(svc.AppError, 'already exists'):
+            self._run(lambda: actions.save_app('shop.example.com', spec(id='taken', prefix='/x/'), original_id='shop-admin'))
+
+    def test_rename_undone_when_routing_fails(self):
+        from universalAddons.apps import actions
+
+        def failing(domain):
+            raise svc.AppError('vhost clash')
+        with self.assertRaises(svc.AppError):
+            self._run(lambda: actions.save_app('shop.example.com', spec(id='store-admin', prefix='/admin/'),
+                                               original_id='shop-admin'), sync=failing)
+        self.assertIn('shop-admin', self.store)
+        self.assertNotIn('store-admin', self.store)
+
+    def test_new_path_is_routed_and_app_restarted(self):
+        from universalAddons.apps import actions
+        result = self._run(lambda: actions.save_app('shop.example.com', spec(id='shop-admin', prefix='/panel/')))
+        self.assertEqual(result['path_from'], '/admin/')
+        self.assertEqual(self.synced, ['shop.example.com'])
+        self.assertIn(['systemctl', 'try-restart', 'cp-app-shop-admin.service'], self.runs)
+
+    def test_git_deploy_reference_follows_rename(self):
+        import json
+        import tempfile
+        from universalAddons.apps import actions
+        from universalAddons.gitdeploy import service as gd
+        state = tempfile.mkdtemp()
+        with mock.patch.object(gd, 'STATE_DIR', state):
+            gd.save_configs({'shop.example.com': {'restart_app': 'shop-admin'}, 'x.com': {'restart_app': 'other'}})
+            actions._rename_references('shop-admin', 'store-admin', 'shop.example.com')
+            data = gd.load_configs()
+        self.assertEqual(data['shop.example.com']['restart_app'], 'store-admin')
+        self.assertEqual(data['x.com']['restart_app'], 'other')

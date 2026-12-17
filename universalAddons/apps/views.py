@@ -109,6 +109,9 @@ def save(request, data, context):
             if not isinstance(item, dict):
                 raise ValueError('Invalid environment.')
             spec['env'][str(item.get('key', ''))] = str(item.get('value', ''))
+    original = str(data.get('original_id') or '').strip().lower()
+    if original and original != str(spec.get('id', '')).strip().lower():
+        return _call('save', domain=domain, spec=spec, original_id=original)
     return _call('save', domain=domain, spec=spec)
 
 

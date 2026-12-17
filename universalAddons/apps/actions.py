@@ -163,9 +163,12 @@ def list_apps(domains=None):
     return {'apps': result, 'runtimes': runtimes}
 
 
-def save_app(domain, spec):
+def save_app(domain, spec, original_id=None):
     site = _site(domain)
     apps = svc.load_apps()
+    original_id = str(original_id or '').strip().lower()
+    if original_id and original_id != str(spec.get('id', '')).strip().lower():
+        return rename_app(original_id, domain, spec, site, apps)
     app = svc.validate(spec, site, load_policy(), apps, rt.installed())
     previous = apps.get(app['id'])
     if previous:
@@ -198,7 +201,94 @@ def save_app(domain, spec):
         if app.get('enabled', True):
             svc.run(['systemctl', 'try-restart', svc.unit_name(app['id'])])
         result['moved_from'] = old_domain
+    elif previous and previous.get('prefix') != app.get('prefix'):
+        # A new URL path takes effect now: route it and restart so APP_BASE_PATH matches.
+        try:
+            _sync_vhost(app['domain'])
+        except AppError:
+            apps[app['id']] = previous
+            svc.save_apps(apps)
+            _write_unit(previous)
+            raise
+        if app.get('enabled', True):
+            svc.run(['systemctl', 'try-restart', svc.unit_name(app['id'])])
+        result['path_from'] = previous.get('prefix')
     return result
+
+
+def rename_app(old_id, domain, spec, site=None, apps=None):
+    """Give an app a new name (and optionally a new domain of the same website or a new path).
+
+    The name is the app's key: its systemd unit (cp-app-<name>), environment file and proxy
+    handler carry it. The files, port, environment and enabled state stay; the old unit is
+    stopped and removed, the new one written and started, and every vhost involved updated.
+    """
+    site = site or _site(domain)
+    apps = apps if apps is not None else svc.load_apps()
+    old = apps.get(old_id)
+    if not old:
+        raise AppError('Unknown app %s.' % old_id)
+    if old.get('user') != site['user'] or old.get('home') != site['home']:
+        raise AppError('%s belongs to another website.' % old_id)
+    new_id = str(spec.get('id', '')).strip().lower()
+    if new_id in apps:
+        raise AppError('An app called %s already exists.' % new_id)
+    spec = dict(spec)
+    spec.setdefault('dir', old['dir'])                  # keep the files where they are
+    if 'env' not in spec:
+        spec['env'] = old.get('env', {})
+    others = {k: v for k, v in apps.items() if k != old_id}
+    app = svc.validate(dict(spec, id=new_id), site, load_policy(), others, rt.installed())
+    app['port'] = old['port']
+    app['enabled'] = old.get('enabled', True)
+    new_apps = dict(others)
+    new_apps[new_id] = app
+    svc.save_apps(new_apps)
+    try:
+        _write_unit(app)
+        for d in sorted({app['domain'], old['domain']}, key=lambda x: x != app['domain']):
+            _sync_vhost(d)
+    except AppError:
+        svc.save_apps(apps)                              # undo: back to the old name
+        _remove_unit(new_id)
+        _write_unit(old)
+        for d in {app['domain'], old['domain']}:
+            try:
+                _sync_vhost(d)
+            except AppError:
+                pass
+        raise
+    svc.run(['systemctl', 'disable', '--now', svc.unit_name(old_id)])
+    _remove_unit(old_id)
+    if app['enabled']:
+        svc.run(['systemctl', 'enable', '--now', svc.unit_name(new_id)])
+    _rename_references(old_id, new_id, app['domain'])
+    return {'app': {k: v for k, v in app.items() if k != 'env'}, 'created': False, 'renamed_from': old_id,
+            'moved_from': old['domain'] if old['domain'] != app['domain'] else None}
+
+
+def _remove_unit(app_id):
+    for path in (os.path.join(svc.UNIT_DIR, svc.unit_name(app_id)), os.path.join(svc.APPS_DIR, 'env', app_id + '.env')):
+        if os.path.exists(path):
+            os.unlink(path)
+    svc.run(['systemctl', 'daemon-reload'])
+    svc.run(['systemctl', 'reset-failed', svc.unit_name(app_id)])
+
+
+def _rename_references(old_id, new_id, domain):
+    """Git deploy's "restart this app" step names the app: follow the rename."""
+    try:
+        from universalAddons.gitdeploy import service as gd
+        configs = gd.load_configs()
+        changed = False
+        for config in configs.values():
+            if isinstance(config, dict) and config.get('restart_app') == old_id:
+                config['restart_app'] = new_id
+                changed = True
+        if changed:
+            gd.save_configs(configs)
+    except Exception:
+        pass
 
 
 def _write_unit(app):

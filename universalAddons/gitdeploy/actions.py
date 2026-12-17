@@ -20,9 +20,13 @@ def _site(domain):
 
 
 def _app_ids(domain):
+    """Apps of this website: on this domain or on another domain of the same website (same home)."""
     try:
         from universalAddons.apps import service as apps
-        return sorted(a['id'] for a in apps.load_apps().values() if a.get('domain') == domain)
+        loaded = apps.load_apps().values()
+        homes = {a.get('home') for a in loaded if a.get('domain') == domain}
+        home = '/home/%s' % domain
+        return sorted(a['id'] for a in loaded if a.get('domain') == domain or a.get('home') in homes | {home})
     except Exception:
         return []
 
@@ -41,7 +45,10 @@ def _find_npm():
 
 
 def _restart_app(app_id, domain):
-    from universalAddons.apps import actions as apps_actions
+    from universalAddons.apps import actions as apps_actions, service as apps
+    app = apps.load_apps().get(app_id)
+    if app and app.get('domain') != domain:
+        domain = app['domain']          # the app was moved to another domain of the same website
     apps_actions.control(app_id, domain, 'restart')
 
 

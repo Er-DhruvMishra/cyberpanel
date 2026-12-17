@@ -108,6 +108,7 @@
 
     function edit(a) {
         $('app-form-title').textContent = 'Edit ' + a.id;
+        state.editing = a.id;   // the name it had: changing it renames this app instead of adding one
         $('app-domain').value = a.domain; $('app-id').value = a.id; $('app-kind').value = a.flavor === 'kotlin' ? 'kotlin' : a.kind;
         $('app-runtime').value = '';
         fillRuntimes();
@@ -185,11 +186,20 @@
         if (kind === 'go') { body.build = $('app-gobuild').checked; body.package = $('app-gopkg').value.trim() || '.'; }
         if (kind === 'deno') { body.mode = $('app-dmode').value; body.deno_perms = $('app-dperms').value; }
         if ($('app-env').value.trim()) { body.env = parseEnv($('app-env').value); }
+        if (state.editing) { body.original_id = state.editing; }
         UA.busy(button, true);
         api('save', body).then(function (d) {
             $('app-env').value = '';
             var r = d.result, msg;
-            if (r.moved_from) {
+            if (r.renamed_from) {
+                state.editing = r.app.id;
+                $('app-form-title').textContent = 'Edit ' + r.app.id;
+                msg = 'Renamed <code>' + esc(r.renamed_from) + '</code> to <code>' + esc(r.app.id) + '</code>' +
+                    (r.moved_from ? ', moved from <code>' + esc(r.moved_from) + '</code>' : '') +
+                    '; now served at <code>' + esc(r.app.domain + r.app.prefix) + '</code> and restarted.';
+            } else if (r.path_from) {
+                msg = 'Now served at <code>' + esc(r.app.domain + r.app.prefix) + '</code> (was ' + esc(r.path_from) + ') and restarted.';
+            } else if (r.moved_from) {
                 msg = 'Moved from <code>' + esc(r.moved_from) + '</code> to <code>' + esc(r.app.domain + r.app.prefix) +
                     '</code> and restarted.' + (r.warning ? ' <br><span class="ua-badge ua-badge-warn">Note</span> ' + esc(r.warning) : '');
             } else {
@@ -205,7 +215,7 @@
         $('app-gradle').value = ''; $('app-ktor').checked = $('app-gobuild').checked = false;
         $('app-precompile').checked = $('app-migrate').checked = true;
         fillRuntimes();
-        $('app-prefix').value = '/'; $('app-form-title').textContent = 'New app';
+        $('app-prefix').value = '/'; $('app-form-title').textContent = 'New app'; state.editing = '';
     });
 
     // ---- administrator: runtimes and policy
