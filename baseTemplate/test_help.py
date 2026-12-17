@@ -274,3 +274,14 @@ class WhmcsModuleDownload(SimpleTestCase):
             for name in ('indianscloud.php', 'templates/overview.tpl', 'README.md'):
                 with open(os.path.join(root, 'whmcs', 'modules', 'servers', 'indianscloud', name), 'rb') as handle:
                     self.assertEqual(z.read('modules/servers/indianscloud/' + name), handle.read(), name)
+
+
+class WhmcsZipCopies(SimpleTestCase):
+
+    def test_repo_zip_and_download_are_the_same_build(self):
+        import os
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, 'whmcs', 'indianscloud-whmcs-module.zip'), 'rb') as a, \
+                open(os.path.join(root, 'baseTemplate', 'static', 'baseTemplate', 'downloads',
+                                  'indianscloud-whmcs-module.zip'), 'rb') as b:
+            self.assertEqual(a.read(), b.read(), 'run: bash whmcs/build_zip.sh')

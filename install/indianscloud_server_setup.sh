@@ -8,8 +8,8 @@
 #
 # Run by cyberpanel.sh after a fresh install and by plogical/upgrade.py after an upgrade.
 # Manual use:   bash /usr/local/CyberCP/install/indianscloud_server_setup.sh [step ...]
-# Steps:        repos swap postfix dovecot_dh php_memory php_opcache_cli pdns sieve rclone
-#               mailscanner webterminal cockpit mcelog fallback_vhost hosts cron migrate   (default: all, in that order)
+# Steps:        repos hosts swap postfix dovecot_dh php_memory php_opcache_cli pdns sieve rclone
+#               mailscanner webterminal cockpit mcelog fallback_vhost whmcs_zip cron migrate   (default: all, in that order)
 # Skip a step:  INDIANSCLOUD_SKIP="sieve rclone" bash indianscloud_server_setup.sh
 
 set -u
@@ -376,18 +376,29 @@ step_hosts() {
   # 127.0.0.1 line made "indianscloud.com" mean 127.0.0.1 on the server itself: WHMCS on the same
   # box reached the panel API as 127.0.0.1 (refused by an IP-limited token) and `hostname -f`
   # gave "localhost", so e-mails went out as noreply@localhost.
+  # Overridable for tests: INDIANSCLOUD_HOSTS_FILE, INDIANSCLOUD_MACHINE_IP_FILE, INDIANSCLOUD_HOSTNAME.
+  local hosts=${INDIANSCLOUD_HOSTS_FILE:-/etc/hosts} ipfile=${INDIANSCLOUD_MACHINE_IP_FILE:-/etc/cyberpanel/machineIP}
   local host ip tmp
-  host=$(hostname 2>/dev/null)
-  case "$host" in *.*) ;; *) return 0 ;; esac
+  host=${INDIANSCLOUD_HOSTNAME:-$(hostname 2>/dev/null)}
+  host=$(printf '%s' "$host" | tr 'A-Z' 'a-z')
+  case "$host" in *.*) ;; *) log "hosts: hostname '$host' is not a domain name, left alone"; return 0 ;; esac
   case "$host" in localhost*|*.localdomain) return 0 ;; esac
-  ip=$(tr -d ' \n' < /etc/cyberpanel/machineIP 2>/dev/null)
-  [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 0
+  [[ "$host" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || return 0
+  ip=$(tr -d ' \n\r' < "$ipfile" 2>/dev/null)
+  if ! [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    # Fresh install before machineIP exists: the source address of the default route.
+    ip=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)
+  fi
+  [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || { log "hosts: public IP unknown, left alone"; return 0; }
+  case "$ip" in 127.*|10.*|192.168.*) log "hosts: $ip is not a public address, left alone"; return 0 ;; esac
   tmp=$(mktemp) || return 0
   HOST="$host" IP="$ip" awk '
     BEGIN { h = ENVIRON["HOST"]; ip = ENVIRON["IP"]; found = 0 }
     /^[ \t]*#/ || NF == 0 { print; next }
     {
       if ($1 == "127.0.0.1" || $1 == "::1") {
+        has = 0; for (i = 2; i <= NF; i++) if ($i == h) has = 1
+        if (!has) { print; next }            # untouched lines keep their exact text
         out = $1; for (i = 2; i <= NF; i++) if ($i != h) out = out "   " $i
         print out; next
       }
@@ -395,11 +406,20 @@ step_hosts() {
       print
     }
     END { if (!found) print ip " " h }
-  ' /etc/hosts > "$tmp"
-  if cmp -s "$tmp" /etc/hosts; then rm -f "$tmp"; return 0; fi
-  backup /etc/hosts
-  cat "$tmp" > /etc/hosts; rm -f "$tmp"
+  ' "$hosts" > "$tmp"
+  if cmp -s "$tmp" "$hosts"; then rm -f "$tmp"; return 0; fi
+  backup "$hosts"
+  cat "$tmp" > "$hosts"; rm -f "$tmp"
   log "hosts: $host now resolves to $ip (removed from the loopback lines)"
+}
+
+step_whmcs_zip() {
+  # The Help centre offers the WHMCS module as a zip; rebuild it from the installed module so an
+  # upgrade never serves an older copy.
+  [ -f "$CP/whmcs/build_zip.sh" ] && [ -d "$CP/whmcs/modules/servers/indianscloud" ] || return 0
+  bash "$CP/whmcs/build_zip.sh" "$CP" "$CP/public/static/baseTemplate/downloads/indianscloud-whmcs-module.zip" 2>/dev/null \
+    | sed 's/^/whmcs_zip: /' | while read -r line; do log "$line"; done
+  return 0
 }
 
 step_cron() {
@@ -436,8 +456,10 @@ step_migrate() {
 }
 
 # --------------------------------------------------------------------------------------------
+# Sourced (tests): define the steps only.
+[[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
 [ "$(id -u)" -eq 0 ] || { echo "Run as root." >&2; exit 1; }
-ALL="repos swap postfix dovecot_dh php_memory php_opcache_cli pdns sieve rclone mailscanner webterminal cockpit mcelog fallback_vhost hosts cron migrate"
+ALL="repos hosts swap postfix dovecot_dh php_memory php_opcache_cli pdns sieve rclone mailscanner webterminal cockpit mcelog fallback_vhost whmcs_zip cron migrate"
 STEPS=${*:-$ALL}
 SKIP=" ${INDIANSCLOUD_SKIP:-} "
 log "IndiansCloud server setup started ($STEPS)"
