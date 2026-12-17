@@ -40,8 +40,9 @@ class Validation(SimpleTestCase):
                 svc.validate(bad, SITE, POLICY, {}, RUNTIMES)
 
     def test_name_owned_by_another_site_cannot_be_taken(self):
-        existing = {'api': dict(svc.validate(spec(), SITE, POLICY, {}, RUNTIMES), domain='other.com', port=20001)}
-        with self.assertRaisesRegex(svc.AppError, 'another site'):
+        existing = {'api': dict(svc.validate(spec(), SITE, POLICY, {}, RUNTIMES), domain='other.com', port=20001,
+                                user='othe5678', home='/home/other.com')}
+        with self.assertRaisesRegex(svc.AppError, 'another website'):
             svc.validate(spec(), SITE, POLICY, existing, RUNTIMES)
 
     def test_per_site_limit_and_prefix_clash(self):
@@ -615,3 +616,49 @@ class WebappRunner(SimpleTestCase):
         with self.assertRaisesRegex(rt.RuntimeError_, 'pinned SHA-256'):
             self.ensure(pinned='1' * 64)
         self.assertEqual(os.listdir(os.path.join(self.root, 'java-tools')), [])
+
+
+class MoveBetweenDomains(SimpleTestCase):
+    """Editing an app's domain: allowed between the domains of one website (same user and home),
+    refused to another website; both vhosts are updated."""
+    CHILD = {'domain': 'admin.shop.example.com', 'user': 'shop1234', 'home': '/home/shop.example.com'}
+    OTHER = {'domain': 'other.example.com', 'user': 'othe5678', 'home': '/home/other.example.com'}
+
+    def existing(self):
+        app = svc.validate(spec(id='shop-admin', prefix='/admin/'), SITE, POLICY, {}, RUNTIMES)
+        app['port'] = 20004
+        return {'shop-admin': app}
+
+    def test_move_to_child_domain_of_same_site_is_allowed(self):
+        moved = svc.validate(spec(id='shop-admin', prefix='/'), self.CHILD, POLICY, self.existing(), RUNTIMES)
+        self.assertEqual((moved['domain'], moved['dir']), ('admin.shop.example.com', '/home/shop.example.com/apps/shop-admin'))
+
+    def test_move_to_another_website_is_refused_with_a_clear_message(self):
+        with self.assertRaisesRegex(svc.AppError, 'belongs to another website'):
+            svc.validate(spec(id='shop-admin'), self.OTHER, POLICY, self.existing(), RUNTIMES)
+
+    def test_move_respects_target_site_app_limit(self):
+        apps = self.existing()
+        other = svc.validate(spec(id='child-app', prefix='/x/'), self.CHILD, POLICY, {}, RUNTIMES)
+        apps['child-app'] = other
+        with self.assertRaisesRegex(svc.AppError, 'maximum of 1'):
+            svc.validate(spec(id='shop-admin', prefix='/'), self.CHILD, dict(POLICY, max_apps_per_site=1), apps, RUNTIMES)
+
+    def test_save_moves_routing_from_old_to_new_domain(self):
+        from universalAddons.apps import actions
+        store = self.existing()
+        synced, restarted = [], []
+        with mock.patch.object(actions, '_site', return_value=self.CHILD), \
+                mock.patch.object(actions.svc, 'load_apps', side_effect=lambda: dict(store)), \
+                mock.patch.object(actions.svc, 'save_apps', side_effect=lambda apps: store.update(apps)), \
+                mock.patch.object(actions, '_write_unit'), \
+                mock.patch.object(actions, 'load_policy', return_value=POLICY), \
+                mock.patch.object(actions.rt, 'installed', return_value=RUNTIMES), \
+                mock.patch.object(actions.os.path, 'isdir', return_value=True), \
+                mock.patch.object(actions, '_sync_vhost', side_effect=lambda d: synced.append(d) or True), \
+                mock.patch.object(actions.svc, 'run', side_effect=lambda argv: restarted.append(argv) or (0, '')):
+            result = actions.save_app('admin.shop.example.com', spec(id='shop-admin', prefix='/'))
+        self.assertEqual(result['moved_from'], 'shop.example.com')
+        self.assertEqual(synced, ['admin.shop.example.com', 'shop.example.com'])
+        self.assertEqual(store['shop-admin']['domain'], 'admin.shop.example.com')
+        self.assertTrue(any('try-restart' in argv for argv in restarted))

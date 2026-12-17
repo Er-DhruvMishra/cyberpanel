@@ -180,7 +180,25 @@ def save_app(domain, spec):
     apps[app['id']] = app
     svc.save_apps(apps)
     _write_unit(app)
-    return {'app': {k: v for k, v in app.items() if k != 'env'}, 'created': previous is None}
+    result = {'app': {k: v for k, v in app.items() if k != 'env'}, 'created': previous is None}
+    if previous and previous['domain'] != app['domain']:
+        # Moved to another domain of the same website: route it there and stop serving it on the old one.
+        old_domain = previous['domain']
+        try:
+            _sync_vhost(app['domain'])
+        except AppError:
+            apps[app['id']] = previous            # the new domain could not take it: keep it where it was
+            svc.save_apps(apps)
+            _write_unit(previous)
+            raise
+        try:
+            _sync_vhost(old_domain)
+        except AppError as exc:
+            result['warning'] = 'Now served on %s, but %s could not be updated: %s' % (app['domain'], old_domain, exc)
+        if app.get('enabled', True):
+            svc.run(['systemctl', 'try-restart', svc.unit_name(app['id'])])
+        result['moved_from'] = old_domain
+    return result
 
 
 def _write_unit(app):

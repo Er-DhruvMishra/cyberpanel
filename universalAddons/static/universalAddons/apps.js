@@ -188,8 +188,15 @@
         UA.busy(button, true);
         api('save', body).then(function (d) {
             $('app-env').value = '';
-            $('app-out').innerHTML = '<p><span class="ua-badge ua-badge-pass">Saved</span> ' + (d.result.created
-                ? 'Upload your files to <code>' + esc(d.result.app.dir) + '</code> (File Manager or SFTP), then press Deploy.' : 'Press Deploy to apply the changes.') + '</p>';
+            var r = d.result, msg;
+            if (r.moved_from) {
+                msg = 'Moved from <code>' + esc(r.moved_from) + '</code> to <code>' + esc(r.app.domain + r.app.prefix) +
+                    '</code> and restarted.' + (r.warning ? ' <br><span class="ua-badge ua-badge-warn">Note</span> ' + esc(r.warning) : '');
+            } else {
+                msg = r.created ? 'Upload your files to <code>' + esc(r.app.dir) + '</code> (File Manager or SFTP), then press Deploy.'
+                    : 'Press Deploy to apply the changes.';
+            }
+            $('app-out').innerHTML = '<p><span class="ua-badge ua-badge-pass">Saved</span> ' + msg + '</p>';
             loadApps();
         }).catch(function (e) { UA.showError($('app-out'), e); }).then(function () { UA.busy(button, false); });
     });

@@ -155,10 +155,14 @@ def validate(spec, site, policy, existing_apps, runtimes_installed):
     if not APP_ID_RE.match(app_id):
         raise AppError('App name: 2-31 characters, lowercase letters, digits and dashes, starting with a letter.')
     current = existing_apps.get(app_id)
-    if current and current['domain'] != site['domain']:
-        raise AppError('An app called %s already exists on another site.' % app_id)
-    if not current:
-        same_site = [a for a in existing_apps.values() if a['domain'] == site['domain']]
+    moving = bool(current) and current['domain'] != site['domain']
+    if moving and (current.get('user') != site['user'] or current.get('home') != site['home']):
+        # Another website's files and Linux user: moving there would hand the app to a different owner.
+        raise AppError('An app called %s already exists on %s, which belongs to another website. An app can '
+                       'only move between the domains of its own website (the main domain and its child '
+                       'domains).' % (app_id, current['domain']))
+    if not current or moving:
+        same_site = [a for a in existing_apps.values() if a['domain'] == site['domain'] and a['id'] != app_id]
         if len(same_site) >= policy['max_apps_per_site']:
             raise AppError('This site already has the maximum of %d apps.' % policy['max_apps_per_site'])
     kind = spec.get('kind')
