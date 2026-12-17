@@ -222,7 +222,7 @@
     function uninstallButton(attrs, usedBy, allowed, why) {
         var blocked = usedBy.length ? 'In use by: ' + usedBy.join(', ') : (allowed ? '' : why);
         return '<button class="ua-btn ua-btn-secondary rt-remove" ' + attrs + (blocked ? ' disabled title="' + esc(blocked) + '"' : '') +
-            '>Uninstall</button>' + (blocked && usedBy.length ? '<div class="ua-fix">' + esc(blocked) + '</div>' : '');
+            '>Uninstall</button>';
     }
 
     function loadRuntimes() {
@@ -233,20 +233,21 @@
                 (r.installed[kind] || []).forEach(function (e) {
                     var system = e.source === 'system', used = e.used_by || [];
                     if (!system) { total += e.size || 0; }
-                    rows.push('<tr><td>' + esc(KIND_LABEL[kind]) + '</td><td><strong>' + esc(e.version) + '</strong>' + (e.jdk ? ' <span class="ua-badge ua-badge-info">JDK</span>' : '') +
+                    rows.push('<tr><td style="white-space:nowrap">' + esc(KIND_LABEL[kind]) + '</td><td style="white-space:nowrap"><strong>' + esc(e.version) + '</strong>' + (e.jdk ? ' <span class="ua-badge ua-badge-info">JDK</span>' : '') +
                         '</td><td>' + esc(e.source) + (system && e.package ? '<div class="ua-fix">package ' + esc(e.package) + (e.panel_installed ? ' (installed by IndiansCloud)' : '') + '</div>' : '') +
-                        '</td><td>' + esc(size(e.size)) + '</td><td>' + esc(used.join(', ')) + '</td><td>' +
+                        '</td><td style="white-space:nowrap">' + esc(size(e.size)) + '</td><td>' + (used.length ? esc(used.join(', ')) : '<span class="ua-muted">&mdash;</span>') +
+                        '</td><td style="white-space:nowrap;text-align:right">' +
                         uninstallButton('data-kind="' + esc(kind) + '" data-version="' + esc(e.version) + '"', used, e.removable || (!system && !used.length),
                             'Part of the operating system; IndiansCloud did not install it') + '</td></tr>');
                 });
             });
-            $('rt-installed').innerHTML = rows.length ? '<table class="ua-table"><thead><tr><th></th><th>Version</th><th>Source</th><th>Size on disk</th><th>Used by</th><th></th></tr></thead><tbody>' +
+            $('rt-installed').innerHTML = rows.length ? '<table class="ua-table"><thead><tr><th>Runtime</th><th style="white-space:nowrap">Version</th><th>Source</th><th style="white-space:nowrap">Size</th><th style="width:40%">Used by</th><th></th></tr></thead><tbody>' +
                 rows.join('') + '</tbody></table><p class="ua-muted">Installed by IndiansCloud: ' + esc(size(total) || '0 MB') + ' in /opt/cp-runtimes.</p>' : '<p class="ua-muted">No runtimes installed yet.</p>';
             var packages = r.packages || [];
             $('rt-packages').innerHTML = packages.length ? '<table class="ua-table"><thead><tr><th>Package</th><th>Installed for</th><th>Size</th><th>Needed by</th><th></th></tr></thead><tbody>' +
                 packages.map(function (p) {
                     return '<tr><td><strong>' + esc(p.name) + '</strong>' + (p.present ? '' : ' <span class="ua-muted">(already removed)</span>') + '</td><td>' + esc(p.reason) +
-                        '</td><td>' + esc(size(p.size)) + '</td><td>' + esc((p.used_by || []).join(', ')) + '</td><td>' +
+                        '</td><td style="white-space:nowrap">' + esc(size(p.size)) + '</td><td>' + esc((p.used_by || []).join(', ')) + '</td><td style="white-space:nowrap;text-align:right">' +
                         uninstallButton('data-package="' + esc(p.name) + '"', p.used_by || [], true, '') + '</td></tr>';
                 }).join('') + '</tbody></table>' : '<p class="ua-muted">None.</p>';
             Object.keys(r.policy).forEach(function (k) {
