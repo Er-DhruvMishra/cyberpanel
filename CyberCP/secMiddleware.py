@@ -103,7 +103,7 @@ class secMiddleware:
                 else:
                     from django.shortcuts import redirect
                     from loginSystem.views import loadLoginPage
-                    return redirect(loadLoginPage)
+                    return remember_page_for_login(request, redirect(loadLoginPage))
 
         # if os.path.exists(ProcessUtilities.debugPath):
         #     logging.writeToFile(f'Final actual URL without QS {FinalURL}')
@@ -369,6 +369,7 @@ class secMiddleware:
         #         return render(request, 'loginSystem/login.html', {})
 
         response = self.get_response(request)
+        response = remember_page_for_login(request, response)
 
         response['X-XSS-Protection'] = "1; mode=block"
         response['X-Frame-Options'] = "sameorigin"
@@ -378,3 +379,41 @@ class secMiddleware:
         response['Referrer-Policy'] = "same-origin"
 
         return response
+
+
+def safe_next_path(value):
+    """A same-site path to return to after login, or '' if it is not one (open-redirect guard)."""
+    from urllib.parse import urlsplit
+    value = str(value or '')
+    if not value.startswith('/') or value.startswith('//') or value.startswith('/\\') or len(value) > 2000:
+        return ''
+    if any(ch in value for ch in ('\r', '\n', '\\')):
+        return ''
+    parts = urlsplit(value)
+    if parts.scheme or parts.netloc:
+        return ''
+    if parts.path in ('/', '/logout', '/verifyLogin') or parts.path.startswith('/api/'):
+        return ''
+    return value
+
+
+def remember_page_for_login(request, response):
+    """A signed-out visitor sent from a page to the login page (a redirect to "/") comes back to that
+    page after logging in: add ?next=<page> to the redirect. Only plain page loads are touched."""
+    try:
+        if request.method != 'GET' or response.status_code not in (301, 302):
+            return response
+        if getattr(request, 'session', None) is not None and request.session.get('userID'):
+            return response
+        if request.headers.get('x-requested-with') == 'XMLHttpRequest':
+            return response
+        location = response.get('Location', '')
+        if location.split('?', 1)[0] not in ('/', '/?'):
+            return response
+        target = safe_next_path(request.get_full_path())
+        if target:
+            from urllib.parse import quote
+            response['Location'] = '/?next=' + quote(target, safe='/')
+    except Exception:
+        pass
+    return response

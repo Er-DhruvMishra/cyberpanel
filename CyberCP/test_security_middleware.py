@@ -131,3 +131,27 @@ class NonObjectJsonBody(unittest.TestCase):
         request.session = {}
         response = secMiddleware(lambda unused_request: HttpResponse('view-reached'))(request)
         self.assertEqual(b'view-reached', response.content)
+
+
+class ReturnToPageAfterLogin(unittest.TestCase):
+    """A signed-out visitor redirected to the login page comes back to the page they wanted."""
+
+    def _get(self, path, location='/', session=None, ajax=False):
+        from django.http import HttpResponseRedirect
+        request = RequestFactory().get(path, **({'HTTP_X_REQUESTED_WITH': 'XMLHttpRequest'} if ajax else {}))
+        request.session = session or {}
+        return secMiddleware(lambda unused_request: HttpResponseRedirect(location))(request)
+
+    def test_redirect_to_login_carries_next(self):
+        response = self._get('/websites/listWebsites?page=2')
+        self.assertEqual(response['Location'], '/?next=/websites/listWebsites%3Fpage%3D2')
+
+    def test_other_redirects_and_signed_in_and_ajax_untouched(self):
+        self.assertEqual(self._get('/websites/x', session={'userID': 1})['Location'], '/')
+        self.assertEqual(self._get('/websites/x', ajax=True)['Location'], '/')
+
+    def test_safe_next_path_blocks_offsite_and_login_loops(self):
+        from CyberCP.secMiddleware import safe_next_path
+        self.assertEqual(safe_next_path('/addons/apps/'), '/addons/apps/')
+        for bad in ('//evil.com/x', '/\\\\evil.com', 'https://evil.com/', '/', '/logout', '/api/v2/verify', '/a\r\nb'):
+            self.assertEqual(safe_next_path(bad), '', bad)

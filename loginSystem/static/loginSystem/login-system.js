@@ -81,7 +81,7 @@ application.controller('loginSystem', function ($scope, $http, $window) {
             }
             else {
                 $("#loginFailed").hide();
-                $window.location.href = '/base/';
+                $window.location.href = afterLoginTarget();
             }
 
 
@@ -108,3 +108,23 @@ application.controller('loginSystem', function ($scope, $http, $window) {
 
 
 /* Java script code to to Check Login status ends here */
+
+
+
+// Where to go after a successful login: the page the visitor was on (?next=..., or the page that
+// showed this login form in place), otherwise the dashboard. Only same-site paths are followed.
+function afterLoginTarget() {
+    function safe(path) {
+        if (typeof path !== 'string' || path.charAt(0) !== '/' || path.charAt(1) === '/' || path.charAt(1) === '\\') { return ''; }
+        if (/[\r\n\\]/.test(path) || path.length > 2000) { return ''; }
+        var bare = path.split('?')[0].split('#')[0];
+        if (bare === '/' || bare === '/logout' || bare === '/verifyLogin' || bare.indexOf('/api/') === 0) { return ''; }
+        return path;
+    }
+    try {
+        var next = new URLSearchParams(window.location.search).get('next');
+        if (safe(next)) { return next; }
+    } catch (e) {}
+    var here = window.location.pathname + window.location.search;
+    return safe(here) || '/base/';
+}
